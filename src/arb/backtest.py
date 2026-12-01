@@ -15,7 +15,16 @@ import numpy as np
 from arb.battery import BatterySpec
 from arb.dispatch import perfect_foresight
 from arb.metrics import capture_rate
+from arb.parallel import map_solves
 from arb.policies import Policy
+
+
+def _solve_block(job: tuple) -> float:
+    """One block oracle. Module-level and picklable so it can run in a pool."""
+    prices, spec, soc_in, soc_out, cycle_cost = job
+    return perfect_foresight(
+        prices, spec, soc0=soc_in, terminal_soc=soc_out, cycle_cost=cycle_cost
+    ).revenue
 
 
 @dataclass
@@ -42,8 +51,13 @@ def run_backtest(
     soc0: float = 0.5,
     cycle_cost: float = 0.0,
     block_size: int = 24 * 30,
+    n_jobs: int | None = 1,
 ) -> BacktestResult:
     """Score a policy against perfect foresight on the same price history.
+
+    ``n_jobs`` spreads the per-block oracle solves across processes; the
+    default of 1 keeps test runs and notebooks single-process. Pass ``None``
+    to use every core but two.
 
     ``block_size`` controls the reporting granularity (default: monthly for
     hourly prices). Block capture rates matter because storage revenue is
@@ -59,34 +73,31 @@ def run_backtest(
     result = policy.run(prices, spec)
     oracle = perfect_foresight(prices, spec, soc0=soc0, cycle_cost=cycle_cost)
 
-    blocks: list[float] = []
     net = result.net_mw
     e_cap = spec.energy_mwh
+
+    # Each block oracle is an independent LP, so they are solved in parallel.
+    # Compare against an oracle facing the SAME inventory problem: it must
+    # start where the policy started the block and finish where the policy
+    # finished it. Without this, a block entered with a full battery beats an
+    # oracle that starts at soc0 - and "capture rate" exceeds 100%.
+    jobs, realized = [], []
     for start in range(0, len(prices), block_size):
         stop = min(start + block_size, len(prices))
         sl = slice(start, stop)
         block_prices = prices[sl]
         if len(block_prices) < 2:
             continue
-
-        realized_block = float(np.sum(block_prices * net[sl]))
-        realized_block -= float(cycle_cost * result.discharge_mw[sl].sum())
-
-        # Compare against an oracle facing the SAME inventory problem: it must
-        # start where the policy started the block and finish where the policy
-        # finished it. Without this, a block entered with a full battery beats
-        # an oracle that starts at soc0 - and "capture rate" exceeds 100%.
+        rev = float(np.sum(block_prices * net[sl]))
+        rev -= float(cycle_cost * result.discharge_mw[sl].sum())
+        realized.append(rev)
         soc_in = soc0 if start == 0 else float(result.soc_mwh[start - 1] / e_cap)
         soc_out = float(result.soc_mwh[stop - 1] / e_cap)
-        oracle_block = perfect_foresight(
-            block_prices,
-            spec,
-            soc0=min(max(soc_in, spec.soc_min), spec.soc_max),
-            terminal_soc=min(max(soc_out, spec.soc_min), spec.soc_max),
-            cycle_cost=cycle_cost,
-        ).revenue
-        if oracle_block > 1e-9:
-            blocks.append(realized_block / oracle_block)
+        clamp = lambda v: min(max(v, spec.soc_min), spec.soc_max)  # noqa: E731
+        jobs.append((block_prices, spec, clamp(soc_in), clamp(soc_out), cycle_cost))
+
+    oracle_blocks = map_solves(_solve_block, jobs, n_jobs=n_jobs)
+    blocks = [r / o for r, o in zip(realized, oracle_blocks, strict=True) if o > 1e-9]
 
     return BacktestResult(
         policy_revenue=result.revenue,

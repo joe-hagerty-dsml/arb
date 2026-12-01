@@ -99,6 +99,16 @@ def dispatch(
       energy to sustain it for the product's ``duration_h``, and a downward
       award by enough empty space. This is what prevents a 1-hour battery from
       selling 4-hour reserve.
+
+    Notes
+    -----
+    State of charge is carried as an explicit variable per period, tied
+    together by a one-row-per-period balance equality. The obvious alternative
+    - expressing SOC as a cumulative sum of charge and discharge - produces a
+    dense lower-triangular constraint block with ``O(n^2)`` entries, which
+    needs ~20 GB for a two-year hourly horizon. Here the constraint matrix is
+    sparse with ``O(n)`` non-zeros and SOC limits are plain variable bounds,
+    so a multi-year oracle solves in seconds.
     """
     p = np.asarray(prices, dtype=float)
     n = len(p)
@@ -110,77 +120,88 @@ def dispatch(
         raise ValueError("cycle_cost must be non-negative")
 
     k = len(products)
-    n_var = 2 * n + k * n
     E, P = spec.energy_mwh, spec.power_mw
     e0 = soc0 * E
     e_lo, e_hi = spec.soc_min * E, spec.soc_max * E
     prices_for = as_prices or AncillaryPrices({})
 
-    # objective: minimize negative profit
+    # variables: [charge(n) | discharge(n) | soc(n) | award_k(n) ...]
+    n_var = 3 * n + k * n
+    i_c, i_d, i_e = 0, n, 2 * n
+
     obj = np.zeros(n_var)
-    obj[:n] = p  # buying energy costs money
-    obj[n : 2 * n] = -(p - cycle_cost)  # selling earns, less degradation
+    obj[i_c : i_c + n] = p
+    obj[i_d : i_d + n] = -(p - cycle_cost)
     for j, prod in enumerate(products):
         pi = prices_for.get(prod.name, n)
         deployed = prod.deploy_fraction * prod.duration_h
         energy_value = p * deployed * (1.0 if prod.direction == "up" else -1.0)
-        obj[2 * n + j * n : 2 * n + (j + 1) * n] = -(pi + energy_value)
+        off = 3 * n + j * n
+        obj[off : off + n] = -(pi + energy_value)
 
-    L = _soc_matrix(n, spec, k * n)
-    rows: list[np.ndarray] = [L, -L]
-    rhs: list[np.ndarray] = [np.full(n, e_hi - e0), np.full(n, e0 - e_lo)]
+    # SOC balance: e_t - e_{t-1} - eta_c * c_t + d_t / eta_d = 0
+    rows, cols, vals = [], [], []
+    for t in range(n):
+        rows += [t, t, t]
+        cols += [i_e + t, i_c + t, i_d + t]
+        vals += [1.0, -spec.eta_charge, 1.0 / spec.eta_discharge]
+        if t > 0:
+            rows.append(t)
+            cols.append(i_e + t - 1)
+            vals.append(-1.0)
+    A_eq = sparse.csr_matrix((vals, (rows, cols)), shape=(n, n_var))
+    b_eq = np.zeros(n)
+    b_eq[0] = e0
 
-    eye = np.eye(n)
-    zero = np.zeros((n, n))
-    # headroom: net injection plus upward awards within rating, and the mirror
-    rows.append(np.hstack([-eye, eye] + [eye if q.direction == "up" else zero for q in products]))
-    rows.append(np.hstack([eye, -eye] + [eye if q.direction == "down" else zero for q in products]))
-    rhs += [np.full(n, P), np.full(n, P)]
+    ub_rows, ub_cols, ub_vals, b_ub = [], [], [], []
+    r = 0
 
-    if k:
-        up_energy = np.hstack(
-            [np.zeros((n, 2 * n))]
-            + [
-                (q.duration_h / spec.eta_discharge) * eye if q.direction == "up" else zero
-                for q in products
+    def add(entries, rhs):
+        nonlocal r
+        for col, val in entries:
+            ub_rows.append(r)
+            ub_cols.append(col)
+            ub_vals.append(val)
+        b_ub.append(rhs)
+        r += 1
+
+    for t in range(n):
+        up = [(3 * n + j * n + t, 1.0) for j, q in enumerate(products) if q.direction == "up"]
+        dn = [(3 * n + j * n + t, 1.0) for j, q in enumerate(products) if q.direction == "down"]
+        add([(i_d + t, 1.0), (i_c + t, -1.0), *up], P)
+        add([(i_c + t, 1.0), (i_d + t, -1.0), *dn], P)
+        if up:
+            sufficiency = [
+                (3 * n + j * n + t, q.duration_h / spec.eta_discharge)
+                for j, q in enumerate(products)
+                if q.direction == "up"
             ]
-        )
-        dn_energy = np.hstack(
-            [np.zeros((n, 2 * n))]
-            + [
-                (q.duration_h * spec.eta_charge) * eye if q.direction == "down" else zero
-                for q in products
+            add([(i_e + t, -1.0), *sufficiency], -e_lo)
+        if dn:
+            headspace = [
+                (3 * n + j * n + t, q.duration_h * spec.eta_charge)
+                for j, q in enumerate(products)
+                if q.direction == "down"
             ]
-        )
-        rows += [-L + up_energy, L + dn_energy]
-        rhs += [np.full(n, e0 - e_lo), np.full(n, e_hi - e0)]
+            add([(i_e + t, 1.0), *headspace], e_hi)
 
-    A_ub = np.vstack(rows)
-    b_ub = np.concatenate(rhs)
+    A_ub = sparse.csr_matrix((ub_vals, (ub_rows, ub_cols)), shape=(r, n_var))
+    b_ub = np.asarray(b_ub, dtype=float)
 
-    A_eq = b_eq = None
+    bounds = [(0.0, P)] * n + [(0.0, P)] * n + [(e_lo, e_hi)] * n + [(0.0, P)] * (k * n)
     if terminal_soc is not None:
         if not 0.0 <= terminal_soc <= 1.0:
             raise ValueError("terminal_soc is a fraction of capacity")
-        A_eq = L[-1:, :]
-        b_eq = np.array([terminal_soc * E - e0])
+        target = terminal_soc * E
+        bounds[i_e + n - 1] = (target, target)
 
-    res = linprog(
-        obj,
-        A_ub=A_ub,
-        b_ub=b_ub,
-        A_eq=A_eq,
-        b_eq=b_eq,
-        bounds=[(0.0, P)] * n_var,
-        method="highs",
-    )
+    res = linprog(obj, A_ub=A_ub, b_ub=b_ub, A_eq=A_eq, b_eq=b_eq, bounds=bounds, method="highs")
     if not res.success:
         raise RuntimeError(f"dispatch LP failed: {res.message}")
 
     x = res.x
-    charge, discharge = x[:n], x[n : 2 * n]
-    awards = {q.name: x[2 * n + j * n : 2 * n + (j + 1) * n] for j, q in enumerate(products)}
-    soc = np.cumsum(spec.eta_charge * charge - discharge / spec.eta_discharge) + e0
+    charge, discharge, soc = x[i_c : i_c + n], x[i_d : i_d + n], x[i_e : i_e + n]
+    awards = {q.name: x[3 * n + j * n : 3 * n + (j + 1) * n] for j, q in enumerate(products)}
 
     energy_rev = float(np.sum(p * (discharge - charge)))
     as_rev = 0.0

@@ -87,6 +87,46 @@ Three further findings, all reproducible above:
 3. **Adapting to uncertainty is worth real money** when the price distribution is
    skewed: planning on the mean leaves most of the scarcity value unharvested.
 
+## Scale and parallelism
+
+Two changes make multi-year studies practical:
+
+**Sparse formulation.** State of charge is an explicit variable per period tied
+by a one-row balance equality, rather than a cumulative sum of charge and
+discharge. The cumulative form produces a dense lower-triangular block with
+`O(n^2)` entries - a two-year hourly oracle needed ~19.6 GB and was killed by
+the OOM reaper. The balance form is `O(n)` non-zeros with SOC limits as plain
+variable bounds:
+
+| two-year hourly backtest | before | after |
+|---|---|---|
+| peak RSS | ~19.6 GB (OOM) | **0.19 GB** |
+| completes | no | yes, 40 s |
+
+**Parallelism where it actually helps.** A single rolling backtest is mostly
+sequential - the policy carries state of charge forward, so step `t+1` waits
+on step `t`. Its block oracles do parallelise, but they are ~4% of the work,
+and measuring it confirmed Amdahl's law: `n_jobs` 1 -> 14 moved a two-year
+backtest from 39.5 s to 39.9 s, i.e. nothing.
+
+The level that scales is the study around it - a fleet sweep, a parameter
+grid, several ISOs:
+
+```python
+from arb.studies import StudyCase, run_sweep
+results = run_sweep(cases, my_runner, n_jobs=12)
+```
+
+| 12 independent 60-day backtests | time |
+|---|---|
+| `n_jobs=1` | 39.4 s |
+| `n_jobs=4` | 10.6 s |
+| `n_jobs=12` | **5.7 s (6.9x)** |
+
+Array-level acceleration comes from `filt.backend` (torch/JAX/CuPy/Dask), but
+it does not help here: the cost is HiGHS, a single-threaded C++ simplex.
+Being clear about which axis a workload lives on is the point.
+
 ## Design
 
 Price and generation scenarios arrive as `ScenarioSet`s from `nodal` and `firm`; the optimizer never knows where they came from. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

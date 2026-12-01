@@ -102,3 +102,15 @@ def test_better_ensembles_capture_more():
         ),
     ).capture_rate
     assert sharp > noisy
+
+
+def test_parallel_backtest_matches_serial():
+    """Spreading block oracles across processes must not change the answer."""
+    prices = price_series(days=95, seed=21)
+    policy = RollingIntrinsic(perfect_forecaster(prices), 36, 1)
+    serial = run_backtest(prices, SPEC, policy, n_jobs=1)
+    parallel = run_backtest(prices, SPEC, policy, n_jobs=4)
+    assert abs(serial.capture_rate - parallel.capture_rate) < 1e-12
+    assert len(serial.block_capture) == len(parallel.block_capture)
+    for a, b in zip(serial.block_capture, parallel.block_capture, strict=True):
+        assert abs(a - b) < 1e-12
