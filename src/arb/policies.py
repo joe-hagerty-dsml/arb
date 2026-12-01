@@ -7,8 +7,9 @@ against ``perfect_foresight`` on identical prices and identical physics.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Protocol
+from typing import Protocol
 
 import numpy as np
 
@@ -20,7 +21,7 @@ Forecaster = Callable[[int, int], np.ndarray]
 
 
 class Policy(Protocol):
-    def run(self, realized_prices: np.ndarray, spec: BatterySpec) -> "PolicyResult": ...
+    def run(self, realized_prices: np.ndarray, spec: BatterySpec) -> PolicyResult: ...
 
 
 @dataclass
@@ -188,8 +189,12 @@ class StochasticRolling:
             scen, probs = reduce_scenarios(scen, self.max_scenarios)
             commit = min(self.commit_h, horizon)
             plan = two_stage_physical(
-                scen, spec, commit_h=commit,
-                soc0=soc_frac, cycle_cost=self.cycle_cost, probabilities=probs,
+                scen,
+                spec,
+                commit_h=commit,
+                soc0=soc_frac,
+                cycle_cost=self.cycle_cost,
+                probabilities=probs,
             )
             reopts += 1
 

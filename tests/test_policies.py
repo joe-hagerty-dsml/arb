@@ -71,7 +71,9 @@ def test_stochastic_rolling_runs_and_respects_limits():
     prices = price_series(days=6, seed=11)
     policy = StochasticRolling(
         ensemble_forecaster(prices, sigma=8.0, n_scen=16),
-        lookahead_h=24, commit_h=4, max_scenarios=6,
+        lookahead_h=24,
+        commit_h=4,
+        max_scenarios=6,
     )
     res = run_backtest(prices, SPEC, policy)
     assert 0.0 < res.capture_rate <= 1.0 + 1e-9
@@ -85,8 +87,18 @@ def test_better_ensembles_capture_more():
     from arb.policies import StochasticRolling, ensemble_forecaster
 
     prices = price_series(days=8, seed=12)
-    sharp = run_backtest(prices, SPEC, StochasticRolling(
-        ensemble_forecaster(prices, sigma=2.0, n_scen=16), 24, 4, max_scenarios=6)).capture_rate
-    noisy = run_backtest(prices, SPEC, StochasticRolling(
-        ensemble_forecaster(prices, sigma=25.0, n_scen=16), 24, 4, max_scenarios=6)).capture_rate
+    sharp = run_backtest(
+        prices,
+        SPEC,
+        StochasticRolling(
+            ensemble_forecaster(prices, sigma=2.0, n_scen=16), 24, 4, max_scenarios=6
+        ),
+    ).capture_rate
+    noisy = run_backtest(
+        prices,
+        SPEC,
+        StochasticRolling(
+            ensemble_forecaster(prices, sigma=25.0, n_scen=16), 24, 4, max_scenarios=6
+        ),
+    ).capture_rate
     assert sharp > noisy

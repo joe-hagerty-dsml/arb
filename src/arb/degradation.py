@@ -76,9 +76,7 @@ def rainflow_cycles(soc: np.ndarray) -> list[Cycle]:
             r2 = abs(stack[-2] - stack[-3])
             r3 = abs(stack[-1] - stack[-2])
             if r2 <= r1 and r2 <= r3:
-                cycles.append(
-                    Cycle(depth=r2, mean=(stack[-2] + stack[-3]) / 2.0, count=1.0)
-                )
+                cycles.append(Cycle(depth=r2, mean=(stack[-2] + stack[-3]) / 2.0, count=1.0))
                 del stack[-3:-1]
             else:
                 break
@@ -98,10 +96,10 @@ class DegradationModel:
     is the fraction of life it consumes times the replacement cost.
     """
 
-    n_ref: float = 5000.0          # cycles at the reference depth
-    d_ref: float = 1.0             # reference depth of discharge (fraction)
-    exponent: float = 1.9          # >1 means shallow cycling is disproportionately cheap
-    eol_fade: float = 0.20         # capacity loss defining end of life
+    n_ref: float = 5000.0  # cycles at the reference depth
+    d_ref: float = 1.0  # reference depth of discharge (fraction)
+    exponent: float = 1.9  # >1 means shallow cycling is disproportionately cheap
+    eol_fade: float = 0.20  # capacity loss defining end of life
     replacement_cost: float = 0.0  # $ to replace the pack
 
     def __post_init__(self) -> None:

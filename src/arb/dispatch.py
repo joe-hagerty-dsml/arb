@@ -118,7 +118,7 @@ def dispatch(
 
     # objective: minimize negative profit
     obj = np.zeros(n_var)
-    obj[:n] = p                         # buying energy costs money
+    obj[:n] = p  # buying energy costs money
     obj[n : 2 * n] = -(p - cycle_cost)  # selling earns, less degradation
     for j, prod in enumerate(products):
         pi = prices_for.get(prod.name, n)
@@ -133,12 +133,8 @@ def dispatch(
     eye = np.eye(n)
     zero = np.zeros((n, n))
     # headroom: net injection plus upward awards within rating, and the mirror
-    rows.append(
-        np.hstack([-eye, eye] + [eye if q.direction == "up" else zero for q in products])
-    )
-    rows.append(
-        np.hstack([eye, -eye] + [eye if q.direction == "down" else zero for q in products])
-    )
+    rows.append(np.hstack([-eye, eye] + [eye if q.direction == "up" else zero for q in products]))
+    rows.append(np.hstack([eye, -eye] + [eye if q.direction == "down" else zero for q in products]))
     rhs += [np.full(n, P), np.full(n, P)]
 
     if k:
@@ -170,8 +166,13 @@ def dispatch(
         b_eq = np.array([terminal_soc * E - e0])
 
     res = linprog(
-        obj, A_ub=A_ub, b_ub=b_ub, A_eq=A_eq, b_eq=b_eq,
-        bounds=[(0.0, P)] * n_var, method="highs",
+        obj,
+        A_ub=A_ub,
+        b_ub=b_ub,
+        A_eq=A_eq,
+        b_eq=b_eq,
+        bounds=[(0.0, P)] * n_var,
+        method="highs",
     )
     if not res.success:
         raise RuntimeError(f"dispatch LP failed: {res.message}")
@@ -209,7 +210,7 @@ class StochasticResult:
 
     da_charge_mw: np.ndarray
     da_discharge_mw: np.ndarray
-    rt_charge_mw: np.ndarray   # (n_scenarios, n_periods)
+    rt_charge_mw: np.ndarray  # (n_scenarios, n_periods)
     rt_discharge_mw: np.ndarray
     expected_revenue: float
     scenario_revenue: np.ndarray
@@ -271,7 +272,7 @@ def stochastic_dispatch(
     n_var = 2 * n + S * 2 * n
     obj = np.zeros(n_var)
     exp_rt = w @ rt
-    obj[:n] = da - exp_rt            # day-ahead purchase, bought back in RT
+    obj[:n] = da - exp_rt  # day-ahead purchase, bought back in RT
     obj[n : 2 * n] = -(da - exp_rt)  # day-ahead sale
     for s in range(S):
         off = 2 * n + s * 2 * n
@@ -460,8 +461,13 @@ def two_stage_physical(
     b_eq = np.zeros(len(eq_rows)) if eq_rows else None
 
     res = linprog(
-        obj, A_ub=A_ub, b_ub=b_ub, A_eq=A_eq, b_eq=b_eq,
-        bounds=[(0.0, P)] * n_var, method="highs",
+        obj,
+        A_ub=A_ub,
+        b_ub=b_ub,
+        A_eq=A_eq,
+        b_eq=b_eq,
+        bounds=[(0.0, P)] * n_var,
+        method="highs",
     )
     if not res.success:
         raise RuntimeError(f"two-stage physical LP failed: {res.message}")
@@ -473,7 +479,9 @@ def two_stage_physical(
         off = s * 2 * n
         sc[s] = x[off : off + n]
         sd[s] = x[off + n : off + 2 * n]
-    exp_rev = float(sum(w[s] * np.sum(rt[s] * (sd[s] - sc[s]) - cycle_cost * sd[s]) for s in range(S)))
+    exp_rev = float(
+        sum(w[s] * np.sum(rt[s] * (sd[s] - sc[s]) - cycle_cost * sd[s]) for s in range(S))
+    )
 
     return TwoStagePhysicalResult(
         commit_charge_mw=sc[0, :commit_h],
