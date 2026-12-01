@@ -13,7 +13,7 @@ than clip, and cycling costs enter the objective.
 
 ## Status
 
-**v0.1 scaffold.** Battery model, perfect-foresight LP, throughput degradation, and the capture-rate metric are implemented and tested. Stochastic dispatch and ancillary services are next.
+**v0.2.** Stochastic two-settlement dispatch, ancillary co-optimization with energy-sufficiency limits, ASTM rainflow degradation, a rolling-intrinsic policy, and a capture-rate backtest harness - 38 tests, all green. Live ERCOT/CAISO loaders are next.
 
 ## Install
 
@@ -36,6 +36,37 @@ upper_bound = perfect_foresight(prices, spec, cycle_cost=15.0)
 print(f"{upper_bound.revenue:,.0f} USD")
 print(capture_rate(upper_bound.revenue * 0.84, upper_bound.revenue))  # 0.84
 ```
+
+## What it produces
+
+`python examples/worked_example.py` on 90 days of synthetic ERCOT-like prices,
+a 25 MW / 100 MWh battery, and a $12M replacement cost:
+
+```
+degradation marginal cost : $19.63/MWh discharged
+
+Capture rate against perfect foresight
+  perfect forecast      : capture 100.0% (521,713 of 521,713 USD)
+  persistence forecast  : capture  28.7% (149,958 of 521,713 USD)
+                          by block: 42.8%, 53.3%, 6.8%
+
+Day-ahead: energy only vs ancillary co-optimization
+  energy only  : $3,035
+  co-optimized : $12,949  (energy $2,149 + AS $11,520)
+
+Value of the stochastic solution
+  stochastic $26,278 vs mean-price plan $5,619  ->  VSS $20,659
+```
+
+Three findings worth the reader's attention, all reproducible above:
+
+1. **Forecast error is most of the gap.** An oracle captures 100%; persistence
+   captures 29%. The block breakdown shows where it is lost - 6.8% in the block
+   containing the scarcity spikes, because a persistence forecast cannot see them.
+2. **Ancillary revenue dominates energy arbitrage** for a 4-hour battery at these
+   prices, which is why the energy-sufficiency constraint matters so much.
+3. **Adapting to uncertainty is worth real money** when the price distribution is
+   skewed: planning on the mean leaves most of the scarcity value unharvested.
 
 ## Design
 
