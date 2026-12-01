@@ -63,3 +63,30 @@ def test_backtest_reports_blocks_and_summary():
     assert len(res.block_capture) >= 2
     assert all(0.0 <= c <= 1.0 + 1e-9 for c in res.block_capture)
     assert "capture" in res.summary()
+
+
+def test_stochastic_rolling_runs_and_respects_limits():
+    from arb.policies import StochasticRolling, ensemble_forecaster
+
+    prices = price_series(days=6, seed=11)
+    policy = StochasticRolling(
+        ensemble_forecaster(prices, sigma=8.0, n_scen=16),
+        lookahead_h=24, commit_h=4, max_scenarios=6,
+    )
+    res = run_backtest(prices, SPEC, policy)
+    assert 0.0 < res.capture_rate <= 1.0 + 1e-9
+
+    run = policy.run(prices, SPEC)
+    assert run.charge_mw.max() <= SPEC.power_mw + 1e-6
+    assert run.soc_mwh.min() >= SPEC.soc_min * SPEC.energy_mwh - 1e-6
+
+
+def test_better_ensembles_capture_more():
+    from arb.policies import StochasticRolling, ensemble_forecaster
+
+    prices = price_series(days=8, seed=12)
+    sharp = run_backtest(prices, SPEC, StochasticRolling(
+        ensemble_forecaster(prices, sigma=2.0, n_scen=16), 24, 4, max_scenarios=6)).capture_rate
+    noisy = run_backtest(prices, SPEC, StochasticRolling(
+        ensemble_forecaster(prices, sigma=25.0, n_scen=16), 24, 4, max_scenarios=6)).capture_rate
+    assert sharp > noisy

@@ -13,11 +13,15 @@
 - [x] ERCOT product stack (RegUp, RegDn, RRS, ECRS, Non-Spin)
 - [x] ASTM E1049 rainflow counting with depth-dependent fade and $/MWh marginal cost
 - [x] Rolling-intrinsic policy with state carry-over
-- [x] Backtest harness reporting capture rate by block
+- [x] Backtest harness reporting capture rate by block against an
+      inventory-matched oracle
+- [x] Non-anticipative two-stage physical dispatch (`two_stage_physical`)
+- [x] `filt.ScenarioSet` intake with unit checking, plus k-means scenario
+      reduction that preserves tail clusters
+- [x] `StochasticRolling` policy; forecast-skill-to-revenue study
 
 ## v0.3 - real markets, real comparisons
 - [ ] ERCOT MIS and CAISO OASIS loaders (DA, RT, AS clearing prices)
-- [ ] Scenarios consumed directly from `nodal.ScenarioSet`
 - [ ] AS awards inside the stochastic program (currently deterministic only)
 - [ ] State-of-charge-aware AS bidding across the full 24-hour award window
 - [ ] RL baseline (SAC) scored on the same capture-rate basis

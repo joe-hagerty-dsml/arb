@@ -8,10 +8,17 @@ from arb.dispatch import (
     dispatch,
     perfect_foresight,
     stochastic_dispatch,
+    two_stage_physical,
     value_of_stochastic_solution,
 )
 from arb.metrics import capture_rate
-from arb.policies import RollingIntrinsic, perfect_forecaster, persistence_forecaster
+from arb.policies import (
+    RollingIntrinsic,
+    StochasticRolling,
+    ensemble_forecaster,
+    perfect_forecaster,
+    persistence_forecaster,
+)
 
 __version__ = "0.2.0"
 __all__ = [
@@ -22,10 +29,13 @@ __all__ = [
     "dispatch",
     "perfect_foresight",
     "stochastic_dispatch",
+    "two_stage_physical",
     "value_of_stochastic_solution",
     "DegradationModel",
     "rainflow_cycles",
     "RollingIntrinsic",
+    "StochasticRolling",
+    "ensemble_forecaster",
     "perfect_forecaster",
     "persistence_forecaster",
     "run_backtest",

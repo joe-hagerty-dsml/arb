@@ -130,3 +130,97 @@ class RollingIntrinsic:
             t += commit
 
         return PolicyResult(charge, discharge, soc_path, revenue, reopts)
+
+
+@dataclass
+class StochasticRolling:
+    """Rolling policy that plans against an ensemble instead of a point forecast.
+
+    At each step the forecaster supplies a ``ScenarioSet`` (or array) of price
+    paths; the two-stage program picks a here-and-now schedule that survives
+    all of them, and the near term is executed. Where ``RollingIntrinsic``
+    optimizes for the forecast it believes, this hedges the forecast it has.
+
+    Parameters
+    ----------
+    scenario_forecaster:
+        ``(start_index, horizon) -> ScenarioSet | ndarray`` of price paths.
+    max_scenarios:
+        Ensembles are reduced to at most this many representatives before the
+        LP is built, with probabilities preserved.
+    """
+
+    scenario_forecaster: Callable[[int, int], object]
+    lookahead_h: int = 24
+    commit_h: int = 1
+    soc0: float = 0.5
+    cycle_cost: float = 0.0
+    max_scenarios: int = 20
+
+    def __post_init__(self) -> None:
+        if self.lookahead_h <= 0 or self.commit_h <= 0:
+            raise ValueError("lookahead_h and commit_h must be positive")
+        if self.commit_h > self.lookahead_h:
+            raise ValueError("commit_h cannot exceed lookahead_h")
+        if self.max_scenarios <= 0:
+            raise ValueError("max_scenarios must be positive")
+
+    def run(self, realized_prices: np.ndarray, spec: BatterySpec) -> PolicyResult:
+        from arb.dispatch import two_stage_physical
+        from arb.scenarios import as_price_scenarios, reduce_scenarios
+
+        realized = np.asarray(realized_prices, dtype=float)
+        n = len(realized)
+        if n == 0:
+            raise ValueError("realized_prices must be non-empty")
+
+        charge = np.zeros(n)
+        discharge = np.zeros(n)
+        soc_path = np.zeros(n)
+        soc_frac = self.soc0
+        revenue = 0.0
+        reopts = 0
+
+        t = 0
+        while t < n:
+            horizon = min(self.lookahead_h, n - t)
+            scen = as_price_scenarios(self.scenario_forecaster(t, horizon), horizon)
+            scen, probs = reduce_scenarios(scen, self.max_scenarios)
+            commit = min(self.commit_h, horizon)
+            plan = two_stage_physical(
+                scen, spec, commit_h=commit,
+                soc0=soc_frac, cycle_cost=self.cycle_cost, probabilities=probs,
+            )
+            reopts += 1
+
+            c = plan.commit_charge_mw[:commit]
+            d = plan.commit_discharge_mw[:commit]
+            charge[t : t + commit] = c
+            discharge[t : t + commit] = d
+            revenue += float(np.sum(realized[t : t + commit] * (d - c)))
+            revenue -= float(self.cycle_cost * d.sum())
+
+            e = soc_frac * spec.energy_mwh
+            for i in range(commit):
+                e += spec.eta_charge * c[i] - d[i] / spec.eta_discharge
+                soc_path[t + i] = e
+            soc_frac = float(np.clip(e / spec.energy_mwh, spec.soc_min, spec.soc_max))
+            t += commit
+
+        return PolicyResult(charge, discharge, soc_path, revenue, reopts)
+
+
+def ensemble_forecaster(prices: np.ndarray, sigma: float, n_scen: int = 30, seed: int = 0):
+    """Perturbed-truth ensemble - a stand-in for a real probabilistic forecast.
+
+    ``sigma`` controls skill: 0 is an oracle, large values approach noise. Used
+    to measure how capture rate responds to forecast quality.
+    """
+    p = np.asarray(prices, dtype=float)
+    rng = np.random.default_rng(seed)
+
+    def f(start: int, horizon: int) -> np.ndarray:
+        truth = p[start : start + horizon]
+        return truth[None, :] + rng.normal(0.0, sigma, (n_scen, horizon))
+
+    return f

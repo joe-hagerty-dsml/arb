@@ -13,7 +13,7 @@ than clip, and cycling costs enter the objective.
 
 ## Status
 
-**v0.2.** Stochastic two-settlement dispatch, ancillary co-optimization with energy-sufficiency limits, ASTM rainflow degradation, a rolling-intrinsic policy, and a capture-rate backtest harness - 38 tests, all green. Live ERCOT/CAISO loaders are next.
+**v0.2.** Stochastic two-settlement dispatch, non-anticipative physical dispatch, ancillary co-optimization with energy-sufficiency limits, ASTM rainflow degradation, deterministic and ensemble rolling policies, scenario reduction, and a capture-rate backtest harness - 46 tests, all green. Live ERCOT/CAISO loaders are next.
 
 ## Install
 
@@ -58,7 +58,26 @@ Value of the stochastic solution
   stochastic $26,278 vs mean-price plan $5,619  ->  VSS $20,659
 ```
 
-Three findings worth the reader's attention, all reproducible above:
+And `python examples/forecast_value.py`, sweeping forecast skill through the
+same battery and the same backtest:
+
+```
+forecast                          CRPS     capture       revenue
+----------------------------------------------------------------
+perfect (upper bound)             0.00     100.0%       257,023
+ensemble sigma=2.0                0.51     100.0%       256,982
+ensemble sigma=10.0               2.55      99.1%       254,752
+ensemble sigma=20.0               5.10      95.8%       246,162
+ensemble sigma=40.0              10.20      86.4%       221,983
+persistence (point)                         41.9%       107,661
+```
+
+Capture rate falls monotonically with CRPS, which is the point: forecasting
+work has a dollar value, and this is how you measure it. Note the gap between
+the point forecast (41.9%) and an ensemble of comparable central skill - most
+of the loss is not knowing the *distribution*, not missing the mean.
+
+Three further findings, all reproducible above:
 
 1. **Forecast error is most of the gap.** An oracle captures 100%; persistence
    captures 29%. The block breakdown shows where it is lost - 6.8% in the block

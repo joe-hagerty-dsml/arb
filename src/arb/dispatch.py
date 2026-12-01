@@ -23,6 +23,7 @@ from scipy.optimize import linprog
 
 from arb.ancillary import AncillaryPrices, AncillaryProduct
 from arb.battery import BatterySpec
+from arb.scenarios import as_price_scenarios
 
 
 @dataclass
@@ -239,8 +240,8 @@ def stochastic_dispatch(
     Parameters
     ----------
     rt_scenarios:
-        Array shaped ``(n_scenarios, n_periods)``, e.g. ``ScenarioSet.values``
-        from ``nodal``.
+        A ``filt.ScenarioSet`` of prices (as emitted by ``nodal``) or an array
+        shaped ``(n_scenarios, n_periods)``.
     fixed_da:
         Pin the first stage to a given ``(charge, discharge)`` schedule and
         optimize recourse only. Used to evaluate a deterministic plan under
@@ -248,7 +249,7 @@ def stochastic_dispatch(
         measured.
     """
     da = np.asarray(da_prices, dtype=float)
-    rt = np.atleast_2d(np.asarray(rt_scenarios, dtype=float))
+    rt = as_price_scenarios(rt_scenarios)
     n = len(da)
     S = rt.shape[0]
     if rt.shape[1] != n:
@@ -355,7 +356,7 @@ def value_of_stochastic_solution(
     be negative, and a near-zero value is itself a finding - it says the
     uncertainty does not change the decision.
     """
-    rt = np.atleast_2d(np.asarray(rt_scenarios, dtype=float))
+    rt = as_price_scenarios(rt_scenarios)
     stoch = stochastic_dispatch(da_prices, rt, spec, **kw)
 
     mean_plan = dispatch(
@@ -373,3 +374,112 @@ def value_of_stochastic_solution(
         "expected_value_solution": ev.expected_revenue,
         "vss": stoch.expected_revenue - ev.expected_revenue,
     }
+
+
+@dataclass
+class TwoStagePhysicalResult:
+    """Committed near-term schedule plus scenario-dependent continuation."""
+
+    commit_charge_mw: np.ndarray
+    commit_discharge_mw: np.ndarray
+    scenario_charge_mw: np.ndarray  # (n_scenarios, n_periods)
+    scenario_discharge_mw: np.ndarray
+    expected_revenue: float
+    status: str
+
+
+def two_stage_physical(
+    scenarios,
+    spec: BatterySpec,
+    commit_h: int,
+    soc0: float = 0.5,
+    cycle_cost: float = 0.0,
+    probabilities: np.ndarray | None = None,
+) -> TwoStagePhysicalResult:
+    """Here-and-now physical dispatch with scenario recourse.
+
+    Unlike :func:`stochastic_dispatch`, which models a financial day-ahead
+    position settled against real time, this commits *physical* operation for
+    the next ``commit_h`` periods and lets everything after that adapt per
+    scenario. Non-anticipativity is imposed as equality constraints across
+    scenarios over the committed window - the committed decisions cannot
+    depend on which future arrives, because the operator does not know yet.
+
+    This is the formulation a rolling-horizon policy needs. Using the
+    two-settlement program instead leaves the committed schedule unpriced
+    whenever day-ahead equals the expected real-time price, and the solver is
+    then free to return any schedule at all.
+    """
+    rt = as_price_scenarios(scenarios)
+    S, n = rt.shape
+    if not 1 <= commit_h <= n:
+        raise ValueError("commit_h must lie in [1, horizon]")
+    if cycle_cost < 0:
+        raise ValueError("cycle_cost must be non-negative")
+
+    w = np.full(S, 1.0 / S) if probabilities is None else np.asarray(probabilities, dtype=float)
+    if len(w) != S:
+        raise ValueError("probabilities must match the number of scenarios")
+    if not np.isclose(w.sum(), 1.0):
+        raise ValueError("probabilities must sum to 1")
+
+    E, P = spec.energy_mwh, spec.power_mw
+    e0 = soc0 * E
+    e_lo, e_hi = spec.soc_min * E, spec.soc_max * E
+
+    n_var = S * 2 * n
+    obj = np.zeros(n_var)
+    for s in range(S):
+        off = s * 2 * n
+        obj[off : off + n] = w[s] * rt[s]
+        obj[off + n : off + 2 * n] = -w[s] * (rt[s] - cycle_cost)
+
+    tri = np.tril(np.ones((n, n)))
+    soc_block = sparse.csr_matrix(np.hstack([spec.eta_charge * tri, -tri / spec.eta_discharge]))
+
+    rows, rhs = [], []
+    for s in range(S):
+        blocks = [sparse.csr_matrix((n, 2 * n)) for _ in range(S)]
+        blocks[s] = soc_block
+        block = sparse.hstack(blocks, format="csr")
+        rows += [block, -block]
+        rhs += [np.full(n, e_hi - e0), np.full(n, e0 - e_lo)]
+    A_ub = sparse.vstack(rows, format="csr")
+    b_ub = np.concatenate(rhs)
+
+    # non-anticipativity over the committed window
+    eq_rows = []
+    for s in range(1, S):
+        for t in range(commit_h):
+            for leg in (0, n):
+                row = np.zeros(n_var)
+                row[leg + t] = 1.0
+                row[s * 2 * n + leg + t] = -1.0
+                eq_rows.append(sparse.csr_matrix(row))
+    A_eq = sparse.vstack(eq_rows, format="csr") if eq_rows else None
+    b_eq = np.zeros(len(eq_rows)) if eq_rows else None
+
+    res = linprog(
+        obj, A_ub=A_ub, b_ub=b_ub, A_eq=A_eq, b_eq=b_eq,
+        bounds=[(0.0, P)] * n_var, method="highs",
+    )
+    if not res.success:
+        raise RuntimeError(f"two-stage physical LP failed: {res.message}")
+
+    x = res.x
+    sc = np.empty((S, n))
+    sd = np.empty((S, n))
+    for s in range(S):
+        off = s * 2 * n
+        sc[s] = x[off : off + n]
+        sd[s] = x[off + n : off + 2 * n]
+    exp_rev = float(sum(w[s] * np.sum(rt[s] * (sd[s] - sc[s]) - cycle_cost * sd[s]) for s in range(S)))
+
+    return TwoStagePhysicalResult(
+        commit_charge_mw=sc[0, :commit_h],
+        commit_discharge_mw=sd[0, :commit_h],
+        scenario_charge_mw=sc,
+        scenario_discharge_mw=sd,
+        expected_revenue=exp_rev,
+        status=res.message,
+    )
