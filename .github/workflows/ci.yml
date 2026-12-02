@@ -21,8 +21,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
       - name: Lint
-        run: ruff check src tests
+        run: ruff check src tests docs/figures
       - name: Format check
-        run: ruff format --check src tests
+        run: ruff format --check src tests docs/figures
       - name: Test
         run: pytest -q
+      # Regenerating proves the figure script still runs against the current
+      # API; the diff check proves the committed SVGs match it. Element ids are
+      # deterministic via a fixed hash salt.
+      - name: Regenerate figures
+        run: |
+          pip install matplotlib
+          python docs/figures/make_figures.py
+          git diff --exit-code --stat -- docs/figures \
+            || (echo "::error::committed figures are stale"; exit 1)
