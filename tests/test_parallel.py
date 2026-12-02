@@ -1,4 +1,4 @@
-"""arb re-exports the suite's shared pool; behaviour is tested in filt."""
+"""arb re-exports the suite's shared pool; behavior is tested in filt."""
 
 import filt.parallel
 

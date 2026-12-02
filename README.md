@@ -50,7 +50,7 @@ Capture rate falls monotonically with forecast error. The gap between a point
 forecast and an ensemble of comparable central accuracy is the value of
 knowing the *distribution*.
 
-## Three behaviours that exist to prevent overstated revenue
+## Three behaviors that exist to prevent overstated revenue
 
 1. **Efficiency is charged on both legs** of every cycle, so round-trip loss
    cannot be skipped.
@@ -102,7 +102,7 @@ Four libraries that compose, plus two that feed them:
 | [`nodal`](https://github.com/joe-hagerty-dsml/nodal) | multi-ISO price forecasting and benchmark harness |
 | [`firm`](https://github.com/joe-hagerty-dsml/firm) | coherent probabilistic renewable generation forecasting |
 | [`arb`](https://github.com/joe-hagerty-dsml/arb) | degradation-aware battery dispatch and capture-rate backtests |
-| [`hzrd`](https://github.com/joe-hagerty-dsml/hzrd) | physics-first spatio-temporal hazard modelling |
+| [`hzrd`](https://github.com/joe-hagerty-dsml/hzrd) | physics-first spatio-temporal hazard modeling |
 | [`rsk`](https://github.com/joe-hagerty-dsml/rsk) | actuarial risk, capital and allocation for energy assets |
 
 ## License

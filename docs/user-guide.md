@@ -38,7 +38,7 @@ Three, differing only in what they know when they decide.
 | Function | Information | Use for |
 |---|---|---|
 | `perfect_foresight` | all prices known | the benchmark denominator |
-| `dispatch` | prices known, AS co-optimised | day-ahead planning, AS studies |
+| `dispatch` | prices known, AS co-optimized | day-ahead planning, AS studies |
 | `stochastic_dispatch` | DA known, RT uncertain | two-settlement bidding |
 | `two_stage_physical` | scenarios, commit window fixed | inside rolling policies |
 
@@ -163,14 +163,14 @@ StochasticRolling(ensemble_forecaster(prices, sigma=10.0), 24, commit_h=4, max_s
 
 | Parameter | Effect |
 |---|---|
-| `lookahead_h` | optimisation window; too short truncates the arbitrage opportunity |
-| `commit_h` | hours executed before re-optimising; 1 is most adaptive, larger is cheaper |
+| `lookahead_h` | optimization window; too short truncates the arbitrage opportunity |
+| `commit_h` | hours executed before re-optimizing; 1 is most adaptive, larger is cheaper |
 | `cycle_cost` | degradation rate passed through to the LP |
 | `max_scenarios` | ensembles reduced to this many representatives (`StochasticRolling`) |
 
 A custom forecaster is any callable `(start_index, horizon) -> array`. For
 `StochasticRolling` it returns a `ScenarioSet` or an `(S, horizon)` array.
-**Settlement always uses realised prices**, never the forecast.
+**Settlement always uses realized prices**, never the forecast.
 
 ---
 
@@ -215,7 +215,7 @@ results = run_sweep(cases, capture, n_jobs=12)
 ## 8. Where parallelism helps, and where it does not
 
 A single rolling backtest is **mostly sequential** — the policy carries SOC
-forward, so step $t+1$ waits on step $t$. Its block oracles parallelise, but
+forward, so step $t+1$ waits on step $t$. Its block oracles parallelize, but
 they are about 4% of the work:
 
 | two-year backtest | time |
@@ -245,4 +245,4 @@ whole point.
 | AS revenue implausibly high | Energy sufficiency omitted | Set `duration_h` per product |
 | Policy ignores its forecast | Two-settlement used for physical commitment | Use `two_stage_physical` |
 | `MemoryError` on a long horizon | Pre-0.2 dense formulation | Upgrade; SOC is now a sparse variable |
-| Parallel no faster | Sequential policy dominates | Parallelise the study, not the backtest |
+| Parallel no faster | Sequential policy dominates | Parallelize the study, not the backtest |

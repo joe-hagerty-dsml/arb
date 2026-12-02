@@ -1,6 +1,6 @@
 # Mathematical reference
 
-Every optimisation problem, cost model and metric in `arb`, stated precisely.
+Every optimization problem, cost model and metric in `arb`, stated precisely.
 Formulations are given in full because the difference between a defensible
 storage revenue number and a misleading one is usually a single omitted
 constraint.
@@ -61,12 +61,12 @@ plain variable bounds. Same optimum, **0.19 GB** peak memory.
 
 ### 2.2 The terminal constraint matters
 
-Without $e_n = s_{\text{end}}E$, the optimiser sells whatever it started with.
+Without $e_n = s_{\text{end}}E$, the optimizer sells whatever it started with.
 On flat prices that is pure profit with no arbitrage in it — the asset is
 simply liquidating inventory. Storage studies reporting healthy revenue in
 flat markets are often booking exactly this. `arb` leaves the constraint
 optional and documents the consequence; `test_unconstrained_run_liquidates_initial_inventory`
-pins the behaviour so it cannot be mistaken for a bug.
+pins the behavior so it cannot be mistaken for a bug.
 
 ### 2.3 Why this is the right denominator
 
@@ -138,7 +138,7 @@ direction, a duration and a price.
 
 Capacity fade depends on the *depth* of each charge–discharge cycle, not on
 throughput alone. Extracting cycles from an arbitrary state-of-charge path is
-the rainflow problem, standardised as ASTM E1049-85. `arb` implements the
+the rainflow problem, standardized as ASTM E1049-85. `arb` implements the
 four-point form: reduce the path to turning points, then at each window
 $(s_1,s_2,s_3,s_4)$ with ranges $r_i = |s_{i+1}-s_i|$, extract a full cycle of
 depth $r_2$ when
@@ -180,8 +180,8 @@ $$
 \quad \text{USD/MWh discharged}
 $$
 
-Optimise with $\lambda$, then count the *realised* schedule with rainflow to
-see what the dispatch actually cost. Using a single rate inside the optimiser
+Optimize with $\lambda$, then count the *realized* schedule with rainflow to
+see what the dispatch actually cost. Using a single rate inside the optimizer
 and an exact count outside it is the standard compromise; the alternative is a
 mixed-integer or piecewise formulation that costs far more to solve than the
 accuracy is worth.
@@ -229,7 +229,7 @@ $$
 $$
 
 where $Z_{\text{EV}}$ fixes the first stage to the plan that is optimal
-against mean prices, then re-optimises recourse. $\mathrm{VSS} \ge 0$ always;
+against mean prices, then re-optimizes recourse. $\mathrm{VSS} \ge 0$ always;
 a near-zero value is itself a finding — it says the uncertainty does not
 change the decision.
 

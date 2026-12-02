@@ -28,7 +28,7 @@ A change may start when the problem statement names:
 - [ ] Lint and format gates pass
 - [ ] Public API documented with units and failure modes
 - [ ] CHANGELOG updated
-- [ ] UAT scenario added or updated when user-visible behaviour changes
+- [ ] UAT scenario added or updated when user-visible behavior changes
 - [ ] Performance characteristics stated if the change touches a hot path
 
 ## 4. Verification layers
@@ -52,7 +52,7 @@ pytest -q
 1. Update `CHANGELOG.md`, moving *Unreleased* items under the new version.
 2. Bump `version` in `pyproject.toml` (semantic versioning).
 3. Tag: `git tag -a vX.Y.Z -m "vX.Y.Z"` and push the tag.
-4. The tag is the artefact. `main` at that commit is what the documentation
+4. The tag is the artifact. `main` at that commit is what the documentation
    describes.
 
 ### Versioning policy
@@ -76,5 +76,5 @@ required, and the library must import and pass its tests without any of them.
 ## 7. Security and data
 
 No credentials in the repository, no customer or operational data, no outputs
-regenerable from code. Data caches, model artefacts and rendered reports are
+regenerable from code. Data caches, model artifacts and rendered reports are
 ignored by `.gitignore` by design.

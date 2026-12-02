@@ -43,7 +43,7 @@ price in advance. It is not a forecast of revenue — it is the denominator
 every real strategy is measured against.
 
 > **Pass `terminal_soc=0.5` if you want arbitrage alone.** Without it the
-> optimiser will sell whatever energy it started with, which is free revenue
+> optimizer will sell whatever energy it started with, which is free revenue
 > that has nothing to do with skill. See
 > [theory.md §2.2](theory.md#22-the-terminal-constraint-matters).
 
@@ -80,12 +80,12 @@ degr = DegradationModel(n_ref=5000, exponent=1.9, replacement_cost=12_000_000)
 cycle_cost = degr.marginal_cost_per_mwh(depth=0.8, energy_mwh=spec.energy_mwh)
 print(f"${cycle_cost:.2f}/MWh discharged")
 
-# what the realised schedule actually cost
+# what the realized schedule actually cost
 cycles = rainflow_cycles(result.soc_mwh / spec.energy_mwh)
 print(f"{len(cycles)} cycles, {degr.fade(cycles) * 100:.4f}% capacity faded")
 ```
 
-Optimise with the linear rate, account with the exact count.
+Optimize with the linear rate, account with the exact count.
 
 ## Adding ancillary services
 
@@ -121,12 +121,12 @@ jupyter lab examples/notebooks/
 | Use the full API | [User guide](user-guide.md) |
 | Check the formulations | [Mathematical reference](theory.md) |
 | Understand the design | [Architecture](ARCHITECTURE.md) |
-| Verify behaviour yourself | [User acceptance tests](uat.md) |
+| Verify behavior yourself | [User acceptance tests](uat.md) |
 | See what is planned | [Roadmap](ROADMAP.md) |
 
 ## A note on honesty
 
-Three behaviours in this library exist specifically to stop storage revenue
+Three behaviors in this library exist specifically to stop storage revenue
 being overstated, because each is a common way published numbers go wrong:
 
 1. Efficiency is charged on **both** legs of every cycle.

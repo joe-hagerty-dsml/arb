@@ -10,11 +10,11 @@ supply chain and untrusted input.
 
 Report privately through GitHub's
 [security advisories](https://github.com/joe-hagerty-dsml/arb/security/advisories/new)
-rather than a public issue. Expect an acknowledgement within a week.
+rather than a public issue. Expect an acknowledgment within a week.
 
 ## What is in scope
 
-- Code execution through deserialisation of untrusted inputs
+- Code execution through deserialization of untrusted inputs
 - Dependency vulnerabilities reachable from library code paths
 - Resource exhaustion reachable from documented API calls
 

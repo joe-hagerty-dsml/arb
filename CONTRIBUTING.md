@@ -46,6 +46,17 @@ run locally.
   argument should fail loudly at the boundary, not produce a plausible number.
 - No mutable default arguments, no global state outside the backend registry.
 
+## Prose conventions
+
+- **American English** throughout: *optimize*, *normalization*, *behavior*,
+  *modeling*, *center*, *analyze*, *meter*, *gray*. The one exception is a
+  quoted title — a bibliography entry keeps the spelling it was published
+  with, so *Modelling Extremal Events* stays as its authors wrote it.
+- **Units on every physical quantity.** Prices in USD/MWh, power in MW, energy
+  in MWh, timestamps in UTC.
+- **Say what breaks.** A docstring that explains the failure mode is worth more
+  than one that restates the signature.
+
 ## Commit messages
 
 Subject line in the imperative mood, under 72 characters. Body explains *why*,

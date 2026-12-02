@@ -2,10 +2,10 @@
 
 A single backtest is mostly sequential - a rolling policy carries state of
 charge forward, so step ``t+1`` cannot start before step ``t`` finishes. Its
-block oracles parallelise, but they are a few percent of the work, and
+block oracles parallelize, but they are a few percent of the work, and
 Amdahl's law caps the gain at a few percent too.
 
-What does parallelise is the study around it: a parameter sweep, a fleet of
+What does parallelize is the study around it: a parameter sweep, a fleet of
 battery configurations, several ISOs, or a forecast-skill curve. Each run is
 fully independent, so throughput scales with cores.
 """
