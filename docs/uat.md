@@ -9,7 +9,7 @@ so the document cannot quietly go stale.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q
+pytest -q                    # 119 tests
 ```
 
 Scenario coverage is traced to tests in the table's final column.
@@ -26,6 +26,37 @@ Scenario coverage is traced to tests in the table's final column.
 | UAT-06 | Run an operable policy | `RollingIntrinsic(...).run(prices, spec)` | Settles at realized prices; respects all physical limits | `tests/test_policies.py` |
 | UAT-07 | Measure forecast value | Backtest with ensembles of varying skill | Capture rate increases monotonically with forecast skill | `tests/test_policies.py` |
 | UAT-08 | Sweep a fleet in parallel | `run_sweep(cases, runner, n_jobs=12)` | Results identical to serial execution | `tests/test_studies.py` |
+
+### Risk
+
+| ID | Goal | Steps | Acceptance criterion | Traced to |
+|---|---|---|---|---|
+| UAT-09 | Recover the risk-neutral program | `cvar_dispatch(..., risk_aversion=0.0)` | Expected revenue equals `two_stage_physical` to solver tolerance | `test_risk.py::test_risk_neutral_reproduces_the_existing_stochastic_solver` |
+| UAT-10 | Measure the tail honestly | `cvar_dispatch(...).cvar` | Equals the CVaR of the scenario revenues the schedule produced | `test_reported_cvar_matches_the_realized_scenario_distribution` |
+| UAT-11 | Trade mean for tail | `risk_frontier(...)` | CVaR rises and expected revenue falls monotonically with risk aversion | `test_risk_aversion_buys_tail_protection_with_expected_revenue` |
+| UAT-12 | Know when risk aversion is irrelevant | `risk_frontier(..., commit_h=1)` | The frontier is flat when nothing is locked in | `test_full_recourse_leaves_almost_nothing_to_hedge` |
+| UAT-13 | Keep decisions non-anticipative | Inspect the committed window | Identical across every scenario | `test_committed_decisions_are_identical_across_scenarios` |
+| UAT-14 | Sell reserve honestly under uncertainty | `cvar_dispatch(products=..., as_prices=...)` | Awards are fixed across scenarios and respect energy sufficiency | `test_ancillary_awards_*` |
+
+### Co-located generation and storage
+
+| ID | Goal | Steps | Acceptance criterion | Traced to |
+|---|---|---|---|---|
+| UAT-15 | Respect the interconnection | `colocated_dispatch(..., poi_mw=...)` | Net export never exceeds the limit in either direction | `test_colocated.py::test_export_never_exceeds_the_interconnection_limit` |
+| UAT-16 | Recover clipped energy | Over-built plant | More than half the generation-only spill is stored instead | `test_storage_recovers_energy_the_interconnection_could_not_pass` |
+| UAT-17 | Respect the tax-credit limit | `grid_charge_fraction=0.25` | Grid charging stays below the cap, and the cap costs measurable revenue | `test_grid_charging_share_is_capped`, `test_the_tax_credit_constraint_costs_real_money` |
+| UAT-18 | Refuse an inoperable schedule silently | Binding ratio with `cycle_cost=0` | A `RuntimeWarning` names the megawatt-hours cycled to no purpose | `test_a_binding_ratio_with_free_throughput_is_warned_about` |
+| UAT-19 | One inverter, not two | Any solution | Charge plus discharge never exceeds the power rating | `test_one_inverter_bounds_charging_and_discharging_together` |
+| UAT-20 | Close the accounting | Any solution | Export equals generation less storage and curtailment, exactly | `test_energy_balance_closes_every_period` |
+
+### Metrics
+
+| ID | Goal | Steps | Acceptance criterion | Traced to |
+|---|---|---|---|---|
+| UAT-21 | Compare markets | `tb_spread(prices, 4)` | TB2 is never below TB4; an impossible window raises | `test_metrics.py::test_shorter_windows_capture_wider_spreads` |
+| UAT-22 | Adjust for efficiency correctly | `tb_spread(..., round_trip=)` | The correction scales with the charging price, not the spread | `test_efficiency_adjustment_scales_with_the_charging_price_not_the_spread` |
+| UAT-23 | Keep the benchmark in its place | TB4 against the LP | A perfect-foresight schedule comes in below the unadjusted benchmark | `test_tb_spread_bounds_what_a_real_battery_achieves` |
+| UAT-24 | State the investment case | `RevenueStack(...)` | Normalizes to USD per MW-year and per MWh-year | `test_revenue_stack_normalizes_by_nameplate` |
 
 ## Exit criteria for a release
 

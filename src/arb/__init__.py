@@ -1,8 +1,26 @@
-"""arb - battery energy storage dispatch optimization under uncertainty."""
+"""arb - battery energy storage dispatch optimization under uncertainty.
+
+What a storage asset earns depends on three things a revenue model usually
+gets wrong: what it knew when it decided, what it is physically able to
+deliver, and what it is contractually allowed to do.
+
+===============================  ================================================
+:mod:`arb.dispatch`              deterministic, two-settlement and two-stage LPs
+:mod:`arb.risk`                  mean-CVaR dispatch and the efficient frontier
+:mod:`arb.colocated`             generation and storage behind one interconnection
+:mod:`arb.ancillary`             reserve products, with energy-sufficiency limits
+:mod:`arb.degradation`           rainflow cycle counting and capacity fade
+:mod:`arb.policies`              what can actually be run: rolling, stochastic
+:mod:`arb.backtest`              capture rate against an inventory-matched oracle
+:mod:`arb.metrics`               TB spreads, cycles, revenue stacks per MW-year
+:mod:`arb.studies`               parameter sweeps, parallelized across cores
+===============================  ================================================
+"""
 
 from arb.ancillary import ERCOT_PRODUCTS, AncillaryPrices, AncillaryProduct
 from arb.backtest import run_backtest
 from arb.battery import BatterySpec
+from arb.colocated import colocated_dispatch, generation_only_revenue
 from arb.degradation import DegradationModel, rainflow_cycles
 from arb.dispatch import (
     dispatch,
@@ -11,7 +29,14 @@ from arb.dispatch import (
     two_stage_physical,
     value_of_stochastic_solution,
 )
-from arb.metrics import capture_rate
+from arb.metrics import (
+    RevenueStack,
+    annualize,
+    capture_rate,
+    equivalent_full_cycles,
+    realized_round_trip,
+    tb_spread,
+)
 from arb.policies import (
     RollingIntrinsic,
     StochasticRolling,
@@ -19,8 +44,9 @@ from arb.policies import (
     perfect_forecaster,
     persistence_forecaster,
 )
+from arb.risk import cvar_dispatch, risk_frontier
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = [
     "BatterySpec",
     "AncillaryProduct",
@@ -39,5 +65,14 @@ __all__ = [
     "perfect_forecaster",
     "persistence_forecaster",
     "run_backtest",
+    "cvar_dispatch",
+    "risk_frontier",
+    "colocated_dispatch",
+    "generation_only_revenue",
     "capture_rate",
+    "tb_spread",
+    "equivalent_full_cycles",
+    "realized_round_trip",
+    "annualize",
+    "RevenueStack",
 ]

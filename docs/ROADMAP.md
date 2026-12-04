@@ -6,7 +6,7 @@
 - [x] Throughput degradation and reversal-based cycle counting
 - [x] Capture-rate metric
 
-## v0.2 (current)
+## v0.2
 - [x] Two-stage, two-settlement stochastic program over RT price scenarios
 - [x] Value of the stochastic solution (VSS) against the mean-price plan
 - [x] Ancillary co-optimization with headroom *and* energy-sufficiency limits
@@ -20,14 +20,32 @@
       reduction that preserves tail clusters
 - [x] `StochasticRolling` policy; forecast-skill-to-revenue study
 
-## v0.3 - real markets, real comparisons
+## v0.3 - risk, co-location, and benchmarks worth quoting (current)
+- [x] Mean-CVaR dispatch through the Rockafellar-Uryasev linear form
+- [x] Mean-CVaR efficient frontier, with the premium reported per point
+- [x] Ancillary awards inside the stochastic program, non-anticipative across
+      the auction window
+- [x] Co-located solar plus storage with interconnection and investment tax
+      credit charging constraints
+- [x] TB2/TB4 benchmarks, efficiency-adjusted, measured against what the LP
+      actually takes
+- [x] Revenue stacks normalized per MW-year and per MWh-year
+
+## v0.4 - real markets
 - [ ] ERCOT MIS and CAISO OASIS loaders (DA, RT, AS clearing prices)
-- [ ] AS awards inside the stochastic program (currently deterministic only)
-- [ ] State-of-charge-aware AS bidding across the full 24-hour award window
+- [ ] Nodal basis and congestion risk
 - [ ] RL baseline (SAC) scored on the same capture-rate basis
 - [ ] Published monthly capture rates for ERCOT 2024-2026
-
-## v0.4
-- [ ] Nodal basis and congestion risk
-- [ ] Co-located solar + storage with ITC charging constraints
 - [ ] Sensitivity study: capture rate gained per 1% forecast improvement
+- [ ] Scenarios from `nodal` and `firm` wired end to end, so the value of a
+      better forecast is measured in dispatch dollars rather than in CRPS
+
+## Deliberately not planned
+
+- **A VaR-constrained program.** Value at risk is not convex, so optimizing it
+  needs binaries, and it is blind to how bad the tail beyond it is. CVaR is
+  coherent, linear, and answers the question VaR is usually asked in place of.
+- **A default `cycle_cost`.** Throughput is not free, and a model that prices
+  it at zero will find ways to exploit that - but the right number depends on
+  chemistry, warranty and duty cycle. The library warns when the assumption
+  is doing damage rather than guessing on the user's behalf.

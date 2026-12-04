@@ -136,3 +136,62 @@ being overstated, because each is a common way published numbers go wrong:
 
 If a result here looks worse than one you have seen elsewhere, one of these is
 usually why.
+
+---
+
+## Risk, in one more call
+
+Expected revenue is the wrong objective for a single asset with a covenant.
+Sweep risk aversion and read the curve:
+
+```python
+from arb.risk import risk_frontier
+
+for point in risk_frontier(scenarios, spec, commit_h=24, alpha=0.9):
+    print(f"lambda {point.risk_aversion:4.2f}  E[R] {point.expected_revenue:9,.0f}  "
+          f"CVaR90 {point.cvar:9,.0f}  given up {point.mean_given_up:7,.0f}")
+```
+
+```
+lambda 0.00  E[R]    11,047  CVaR90     6,153  given up       0
+lambda 0.20  E[R]    10,980  CVaR90     6,570  given up      67
+lambda 0.40  E[R]    10,934  CVaR90     6,683  given up     114
+lambda 0.75  E[R]    10,880  CVaR90     6,714  given up     168
+lambda 1.00  E[R]     8,233  CVaR90     7,260  given up   2,815
+```
+
+The first \$530 of tail protection costs \$114 of expected revenue. The next
+\$546 costs \$2,647. Where the curve is flat, take the protection; where it
+turns, that is a judgment call rather than an optimization.
+
+`commit_h` is what makes this meaningful - it is how much of the schedule is
+locked in before the uncertainty resolves. With hourly recourse there is
+almost nothing to hedge and the frontier is correctly flat.
+
+---
+
+## A co-located project
+
+```python
+from arb.colocated import colocated_dispatch, generation_only_revenue
+
+base, spilled = generation_only_revenue(prices, generation_mw, poi_mw=100.0)
+print(f"the plant alone earns {base:,.0f} USD and spills {spilled:,.0f} MWh")
+
+result = colocated_dispatch(
+    prices, generation_mw, spec,
+    poi_mw=100.0,                # over-built: nameplate is 150 MW
+    grid_charge_fraction=0.25,   # investment tax credit threshold
+    cycle_cost=10.0,             # throughput is not free; see the user guide
+)
+print(result.summary())
+```
+
+```
+revenue 948,606 USD against 806,685 generation-only (+17.6%); curtailed 0 MWh,
+recovered 1,976 MWh of spill, grid charging 25.0%
+```
+
+The number a developer cares about is the uplift over the plant they would
+have built anyway - and most of it, on an over-built project, comes from
+recovering energy the interconnection could never have passed.

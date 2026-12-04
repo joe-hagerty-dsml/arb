@@ -393,6 +393,266 @@ accuracy is separate, and larger: it is the value of knowing the
 
 ---
 
+## 7. Risk: the mean is not the objective
+
+Every solver above maximizes expected revenue. That is correct for an
+infinitely diversified owner facing infinitely many repetitions, and wrong for
+a single merchant asset with a debt service coverage ratio in its credit
+agreement. A schedule earning \$40k on average is not preferable to one
+earning \$37k if the first loses \$30k in the worst 5% of outcomes and the
+second does not: the first breaches a covenant, and the covenant does not care
+about the mean.
+
+### 7.1 Why CVaR, and not VaR
+
+Value at risk is the $(1-\alpha)$ quantile of the revenue distribution. It is
+**not convex** in the decision variables, so optimizing it is a mixed-integer
+problem, and it is blind to how bad the tail beyond it is — a schedule that
+loses \$1 past its VaR and one that loses \$10m score identically.
+
+Conditional value at risk is the mean of that tail. It is coherent in the
+sense of Artzner et al. (1999) — monotone, sub-additive, positively
+homogeneous, translation invariant — and sub-additivity is the property that
+matters operationally: the CVaR of a portfolio of assets never exceeds the sum
+of their individual CVaRs, so diversification cannot be penalized by the risk
+measure. VaR fails this, and a risk limit written on VaR can therefore punish
+a merger of two books that is unambiguously safer.
+
+### 7.2 The linear program
+
+Rockafellar & Uryasev (2000) showed CVaR has an auxiliary representation that
+is linear:
+
+$$
+\mathrm{CVaR}_\alpha(R) = \max_{\zeta}\;
+    \zeta - \frac{1}{1-\alpha}\sum_s w_s\,[\zeta - R_s]_+
+$$
+
+and the maximizing $\zeta$ *is* the value at risk, so one program returns
+both. Linearizing $[\cdot]_+$ with one non-negative variable per scenario,
+$u_s \ge \zeta - R_s$, the objective becomes
+
+$$
+\max\;(1-\lambda)\sum_s w_s R_s
+     + \lambda\left(\zeta - \frac{1}{1-\alpha}\sum_s w_s u_s\right)
+$$
+
+with $\lambda = 0$ recovering the risk-neutral program **exactly** — asserted
+against `two_stage_physical` in `test_risk_neutral_reproduces_the_existing_stochastic_solver`,
+because the whole frontier is measured relative to that point.
+
+The cost is $S + 1$ extra columns on a problem that already has $O(Sn)$ of
+them. The risk measure is nearly free, which is why this formulation won.
+
+One implementation detail that is not in the papers: at $\lambda = 1$ the
+objective is indifferent among every schedule achieving the same tail, and an
+LP returns whichever vertex it reaches first — frequently one that gives away
+thousands of dollars of expected revenue for nothing. A floor of $10^{-6}$ on
+the mean weight breaks the tie lexicographically, returning the best mean
+among the CVaR-optimal schedules.
+
+### 7.3 What the frontier looks like
+
+A single $\lambda$ is a guess. Sweeping it turns "how risk-averse should we
+be" into a question about a curve. On a day of scenarios with a fat upper
+tail, 50 MW / 200 MWh, committing the whole day ahead:
+
+| $\lambda$ | E[R] | CVaR$_{90}$ | mean given up | tail gained |
+|---|---|---|---|---|
+| 0.00 | 11,047 | 6,153 | 0 | 0 |
+| 0.20 | 10,980 | 6,570 | 67 | 417 |
+| 0.40 | 10,934 | 6,683 | 114 | 530 |
+| 0.60 | 10,914 | 6,700 | 133 | 547 |
+| 0.75 | 10,880 | 6,714 | 168 | 561 |
+| 0.85 | 9,001 | 7,160 | 2,046 | 1,007 |
+| 1.00 | 8,233 | 7,260 | 2,815 | 1,108 |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/risk-frontier-dark.svg">
+  <img alt="Mean-CVaR efficient frontier. Expected revenue falls gently as CVaR rises from 6,150 to about 6,700 dollars, then drops steeply toward the maximum-CVaR point at 7,260." src="figures/risk-frontier-light.svg">
+</picture>
+
+The shape is the finding. The first \$530 of tail protection costs \$114 of
+expected revenue — a 4.6-to-1 trade, which is close to free and should simply
+be taken. Past $\lambda \approx 0.75$ the curve turns: the next \$546 of tail
+costs \$2,647, a 0.2-to-1 trade, and that is a judgment call rather than an
+optimization. The knee marked on the figure is the tangency with a 45-degree
+line — the schedule chosen by a decision-maker exactly indifferent between a
+dollar of mean and a dollar of tail.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/revenue-distribution-dark.svg">
+  <img alt="Overlaid histograms of scenario revenue for a risk-neutral and a risk-averse schedule. The risk-averse distribution has visibly less mass in the left tail and a slightly lower center, with dashed lines marking each CVaR." src="figures/revenue-distribution-light.svg">
+</picture>
+
+### 7.4 Where risk aversion has nothing to do
+
+A caveat that is easy to miss and makes results look broken. **The frontier is
+flat when the decision carries no risk.** With `commit_h=1` every period after
+the first adapts to the realized scenario, so the only exposure in the
+schedule is a single hour of it, and no amount of risk aversion changes much.
+A frontier that moved a great deal under full recourse would be evidence that
+non-anticipativity was *not* being imposed — which is why
+`test_full_recourse_leaves_almost_nothing_to_hedge` asserts the flatness
+rather than treating it as a disappointment.
+
+Risk aversion matters in proportion to what is locked in: a day-ahead bid, a
+committed ancillary award, a contracted schedule.
+
+### 7.5 Ancillary awards are a first-stage decision
+
+Reserve capacity is sold in a day-ahead auction and the award cannot be
+revised once real-time prices are known. `cvar_dispatch` therefore makes the
+awards non-anticipative over the whole horizon by default (`as_commit_h`),
+while energy recourse adapts after `commit_h`.
+
+Shortening `as_commit_h` lets the model re-bid capacity with hindsight, and
+the resulting ancillary revenue is not obtainable. The energy-sufficiency
+constraints from §4 carry through unchanged, so a one-hour battery still
+cannot sell four-hour reserve no matter how attractive the price —
+`test_ancillary_awards_respect_the_energy_sufficiency_limit` checks it at an
+absurd \$200/MW-h.
+
+---
+
+## 8. Co-located generation and storage
+
+A battery behind the same interconnection as a solar or wind plant is a
+different asset from a standalone battery, and modeling it as one gets the
+answer wrong in two directions at once.
+
+### 8.1 The interconnection limit binds
+
+Most co-located projects are over-built relative to their point-of-
+interconnection rating, because the interconnection queue is the scarce
+resource and the energy is not. A 150 MW plant behind a 100 MW POI spills its
+midday peak whether or not a battery is there.
+
+That spill is the battery's first revenue stream, and it is one a standalone
+model cannot represent: energy above the POI limit has a marginal value of
+**zero**, not the spot price. The LP needs no special handling for this — the
+objective is revenue at the point of interconnection, so storing a
+megawatt-hour removes it from exports at that hour's price, and when exports
+are already saturated that price is irrelevant.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/colocated-day-dark.svg">
+  <img alt="Upper panel: generation exceeding a 100 MW interconnection limit through the middle of the day, with exports flat along the limit. Lower panel: the battery charging from the plant through the clipped hours and discharging into the evening peak." src="figures/colocated-day-light.svg">
+</picture>
+
+### 8.2 Grid charging is restricted
+
+Under the US investment tax credit, a co-located battery must take at least
+75% of its charging energy from the generator in each of its first five years
+to retain the full credit (26 CFR 1.48-9); many PPAs and tax-equity
+structures forbid grid charging outright. A model that charges from the grid
+whenever it is cheap is optimizing a project that would lose its tax credit.
+
+What that constraint is worth, on a 150 MW solar plant with a 50 MW / 200 MWh
+battery, a \$10/MWh cycle cost, and uplift measured against the plant alone:
+
+| POI as % of nameplate | spill, MWh | grid charging free | 25% cap | none |
+|---|---|---|---|---|
+| 50% | 5,816 | +30.5% | +28.8% | +23.5% |
+| 70% | 1,766 | +22.8% | +16.9% | +11.6% |
+| 100% | 0 | +19.2% | +11.3% | +6.1% |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/colocated-uplift-dark.svg">
+  <img alt="Grouped bars of revenue uplift over the plant alone, at six interconnection ratios, under three grid-charging rules. Uplift falls as the interconnection widens, and the gap between unrestricted and no grid charging widens with it." src="figures/colocated-uplift-light.svg">
+</picture>
+
+Two readings worth having:
+
+- **Uplift rises as the interconnection tightens.** At 50% of nameplate the
+  battery adds nearly a third to merchant revenue, most of it from recovering
+  spill. At 100% there is no spill, and the uplift is pure arbitrage.
+- **The tax-credit constraint costs more where the spill is smaller.** With
+  5,816 MWh of free energy available, grid charging is barely needed and the
+  cap costs 1.7 points; with no spill at all it costs 7.9. The credit is
+  cheapest to keep exactly where the project is most over-built.
+
+### 8.3 A ratio constraint can be gamed, and will be
+
+The grid-charging limit is a share of *total* charging energy, which means a
+model with no cost of throughput can relax it by cycling energy pointlessly to
+grow the denominator — charging from the plant and discharging in the same
+hour, purely to earn the right to charge more from the grid later. On the
+documentation's fixture this produced 2,680 MWh of round-tripping that no
+operator would ever perform.
+
+The schedule is optimal for the problem as stated, which is what makes it
+dangerous: nothing fails, and the revenue number is simply too high. Three
+things address it:
+
+1. **A single-inverter constraint**, $c_t + d_t \le P$. Charging and
+   discharging share one power conversion system, so bounding each separately
+   — which a net-power constraint does — hands the model free capacity it will
+   find a use for.
+2. **A realistic `cycle_cost`.** Throughput is not free in reality, and once
+   it is not free in the model the behavior disappears. The threshold is not a
+   constant: it is wherever a wasted round trip costs more than the grid
+   charging it unlocks, so it moves with the price spread and with how tightly
+   the limit binds.
+3. **A warning when it happens anyway.** The library reports the measured
+   megawatt-hours of simultaneous charge and discharge and names the remedy,
+   rather than choosing a cycle cost on the user's behalf or returning the
+   number in silence.
+
+---
+
+## 9. Benchmarks that are quoted without context
+
+### 9.1 TB2 and TB4
+
+The storage industry quotes market opportunity as a top-bottom spread — "ERCOT
+West TB4 was \$78/MWh" — computed by sorting each day's prices, averaging the
+$n$ highest and $n$ lowest, and differencing. It is a useful way to compare
+*markets* and a poor way to evaluate a *strategy*, because it assumes perfect
+foresight, ignores state-of-charge continuity across days, ignores power
+limits within the hour, and by default ignores efficiency.
+
+The efficiency-adjusted version charges the buy leg at $1/\eta$, since
+delivering one megawatt-hour requires buying $1/\eta$ of them. The size of
+that correction is $p_{\text{low}}(1/\eta - 1)$ — it scales with the
+**charging price**, not with the spread, so a market whose bottom hours are
+near zero is barely affected and one whose bottom hours are expensive is
+affected a great deal.
+
+What a 4-hour battery actually takes from the benchmark, with perfect
+foresight:
+
+| | TB4 | efficiency-adjusted | achieved per MWh discharged |
+|---|---|---|---|
+| month 1 | 92.31 | 91.24 | 73.59 |
+| month 2 | 103.73 | 102.62 | 83.30 |
+| month 3 | 59.74 | 58.52 | 43.56 |
+| month 4 | 99.23 | 98.14 | 77.87 |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/tb-spread-dark.svg">
+  <img alt="Grouped bars by month comparing the TB4 benchmark, its efficiency-adjusted version, and the margin per megawatt-hour achieved by the dispatch LP. The achieved bar is roughly a fifth below the benchmark in every month." src="figures/tb-spread-light.svg">
+</picture>
+
+Twenty to twenty-seven percent below the benchmark in every month, **and that
+is the ceiling** — it is what an oracle takes. A real policy takes less again.
+Quoting TB4 as an achievable margin overstates the margin by a quarter to a
+third before forecast error is considered at all.
+
+### 9.2 The revenue stack
+
+Merchant storage revenue is quoted per megawatt-year because that is the unit
+capital cost comes in: a \$280/kW-year stack against a \$1,400/kW installed
+cost is a five-year simple payback, and that sentence is the investment case.
+`RevenueStack` carries the split and the normalization together, including the
+ancillary share — a number worth watching over time rather than at a point,
+since ERCOT's ancillary markets saturated as storage capacity grew, and a pro
+forma built on a historical ancillary share is a bet that the saturation
+stops.
+
+
+---
+
 ## Bibliography
 
 1. ASTM E1049-85 (2017). *Standard Practices for Cycle Counting in Fatigue Analysis*. ASTM International.
@@ -402,3 +662,7 @@ accuracy is separate, and larger: it is the value of knowing the
 5. ERCOT (2024). *Nodal Protocols*, Section 6: Adjustment Period and Real-Time Operations — ancillary service definitions and qualification.
 6. Huangfu, Q., & Hall, J. A. J. (2018). Parallelizing the dual revised simplex method. *Mathematical Programming Computation*, 10, 119–142. — the HiGHS solver.
 7. Dupačová, J., Gröwe-Kuska, N., & Römisch, W. (2003). Scenario reduction in stochastic programming. *Mathematical Programming*, 95, 493–511.
+8. Rockafellar, R. T., & Uryasev, S. (2000). Optimization of conditional value-at-risk. *Journal of Risk*, 2(3), 21–41.
+9. Artzner, P., Delbaen, F., Eber, J.-M., & Heath, D. (1999). Coherent measures of risk. *Mathematical Finance*, 9(3), 203–228.
+10. Internal Revenue Service. 26 CFR 1.48-9 — Definition of energy property. — the grid-charging share condition for the investment tax credit.
+11. Denholm, P., Eichman, J., & Margolis, R. (2017). *Evaluating the Technical and Economic Performance of PV Plus Storage Power Plants*. NREL/TP-6A20-68737. — co-located configurations and interconnection limits.

@@ -35,3 +35,10 @@ jobs:
           python docs/figures/make_figures.py
           git diff --exit-code --stat -- docs/figures \
             || (echo "::error::committed figures are stale"; exit 1)
+
+      - name: Notebooks execute top to bottom
+        run: |
+          pip install nbclient ipykernel
+          for nb in examples/notebooks/*.ipynb; do
+            jupyter execute --inplace=false "$nb"
+          done

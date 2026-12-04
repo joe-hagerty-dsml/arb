@@ -37,7 +37,10 @@ from arb import (  # noqa: E402
     run_backtest,
     stochastic_dispatch,
 )
+from arb.colocated import colocated_dispatch, generation_only_revenue  # noqa: E402
+from arb.metrics import tb_spread  # noqa: E402
 from arb.policies import ensemble_forecaster, perfect_forecaster  # noqa: E402
+from arb.risk import cvar_dispatch, risk_frontier  # noqa: E402
 
 OUT = Path(__file__).parent
 
@@ -104,6 +107,48 @@ def prices_30d(seed=7, days=30):
 
 
 SPEC = BatterySpec(power_mw=25, energy_mwh=100)
+BIG = BatterySpec(power_mw=50, energy_mwh=200)
+
+# Degradation charge used in the co-located figures. A ratio constraint with
+# free throughput can be relaxed by cycling energy to no purpose; pricing
+# throughput is what stops it. Ten dollars per megawatt-hour is a plausible
+# LFP charge and is above the threshold for every point in the uplift sweep -
+# five is not, which is why the library reports the measured magnitude rather
+# than claiming a safe default. See `arb.colocated.colocated_dispatch`.
+CYCLE_COST = 10.0
+
+
+def price_scenarios(n=24, n_scen=40, seed=3, spike_prob=0.2):
+    """A day of price scenarios with a fat upper tail.
+
+    The spike is what makes risk aversion mean anything: a symmetric
+    distribution has a tail CVaR can protect, but nothing a *schedule* can do
+    about it differently from maximizing the mean.
+    """
+    rng = np.random.default_rng(seed)
+    hours = np.arange(n)
+    shape = 30 + 25 * np.sin(2 * np.pi * (hours - 8) / 24)
+    scen = shape[None, :] + rng.normal(0.0, 12.0, (n_scen, n))
+    spiked = rng.random(n_scen) < spike_prob
+    scen[spiked, 18] += rng.exponential(300.0, spiked.sum())
+    return scen
+
+
+def solar_plant(days=30, seed=11, nameplate=150.0):
+    """An over-built solar plant: cheap at midday, expensive at the evening peak."""
+    rng = np.random.default_rng(seed)
+    n = 24 * days
+    hours = np.arange(n) % 24
+    elevation = np.clip(np.sin(np.pi * (hours - 6) / 12), 0.0, None) ** 1.2
+    clearness = 1.0 / (1.0 + np.exp(-(1.4 + 0.8 * rng.standard_normal(n))))
+    generation = nameplate * elevation * np.clip(clearness, 0.0, 1.0)
+    prices = (
+        32.0
+        + 26.0 * np.sin(2 * np.pi * (hours - 8) / 24)
+        - 20.0 * elevation
+        + rng.normal(0.0, 7.0, n)
+    )
+    return prices, generation
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +232,7 @@ def fig_forecast_value(mode):
         fontsize=10,
         fontweight="bold",
     )
-    for c, cap, s in zip(crps, capture, sigmas):
+    for c, cap, s in zip(crps, capture, sigmas, strict=True):
         if s in (2.0, 20.0, 40.0):
             ax.annotate(
                 f"σ={s:.0f}",
@@ -262,7 +307,7 @@ def fig_energy_sufficiency(mode):
     colors = [t["s1"], t["s2"], t["s3"]]
     width = 0.26
     x = np.arange(len(durations))
-    for i, ((label, spec), colour) in enumerate(zip(batteries.items(), colors)):
+    for i, ((label, spec), shade) in enumerate(zip(batteries.items(), colors, strict=True)):
         awards = []
         for d in durations:
             product = (AncillaryProduct("reserve", "up", duration_h=d),)
@@ -275,9 +320,9 @@ def fig_energy_sufficiency(mode):
             )
             awards.append(res.awards["reserve"].max())
         ax.bar(
-            x + (i - 1) * width, awards, width=width - 0.02, color=colour, linewidth=0, label=label
+            x + (i - 1) * width, awards, width=width - 0.02, color=shade, linewidth=0, label=label
         )
-        for xi, a in zip(x, awards):
+        for xi, a in zip(x, awards, strict=True):
             ax.annotate(
                 f"{a:.0f}",
                 xy=(xi + (i - 1) * width, a),
@@ -360,12 +405,281 @@ def fig_vss(mode):
     save(fig, "vss", mode)
 
 
+# ---------------------------------------------------------------------------
+# 6. What tail protection costs
+# ---------------------------------------------------------------------------
+def fig_risk_frontier(mode):
+    """The mean-CVaR efficient frontier for a committed day-ahead schedule.
+
+    The committed window is the whole day on purpose. With hourly recourse
+    there is nothing to hedge - the operator simply reacts - and the frontier
+    is correctly flat. The decision carries risk only to the extent it is
+    locked in.
+    """
+    scen = price_scenarios()
+    points = risk_frontier(
+        scen,
+        BIG,
+        commit_h=24,
+        alpha=0.9,
+        lambdas=(0.0, 0.2, 0.4, 0.6, 0.75, 0.85, 0.92, 0.97, 1.0),
+    )
+    means = np.array([p.expected_revenue for p in points])
+    cvars = np.array([p.cvar for p in points])
+
+    fig, ax, t = styled(mode, figsize=(7.4, 4.4))
+    ax.plot(cvars, means, color=t["s1"], linewidth=2.2, marker="o", markersize=5, zorder=3)
+    ax.scatter(cvars[0], means[0], s=110, color=t["s2"], zorder=4, linewidth=0)
+    ax.annotate(
+        "risk-neutral",
+        xy=(cvars[0], means[0]),
+        xytext=(12, -14),
+        textcoords="offset points",
+        color=t["s2"],
+        fontsize=9,
+        fontweight="bold",
+    )
+    ax.scatter(cvars[-1], means[-1], s=110, color=t["s3"], zorder=4, linewidth=0)
+    ax.annotate(
+        "maximum CVaR",
+        xy=(cvars[-1], means[-1]),
+        xytext=(-10, 8),
+        textcoords="offset points",
+        ha="right",
+        color=t["s3"],
+        fontsize=9,
+        fontweight="bold",
+    )
+
+    # The knee, computed rather than eyeballed: the tangency of the frontier
+    # with a 45-degree line, which is the schedule chosen by a decision-maker
+    # exactly indifferent between a dollar of mean and a dollar of tail.
+    # Maximizing (mean + CVaR) is what that indifference means.
+    knee = int(np.argmax(means + cvars))
+    ax.annotate(
+        f"lambda = {points[knee].risk_aversion:.2f}\n"
+        f"{cvars[knee] - cvars[0]:,.0f} USD of tail\nfor {means[0] - means[knee]:,.0f} of mean",
+        xy=(cvars[knee], means[knee]),
+        xytext=(12, -34),
+        textcoords="offset points",
+        color=t["ink2"],
+        fontsize=9,
+    )
+    ax.set_xlabel("CVaR at 90% - mean revenue in the worst tenth of scenarios (USD)")
+    ax.set_ylabel("expected revenue (USD)")
+    title(ax, "Up and to the right is better; the curve says what the trade costs", t)
+    save(fig, "risk-frontier", mode)
+
+
+# ---------------------------------------------------------------------------
+# 7. The distribution the frontier is moving
+# ---------------------------------------------------------------------------
+def fig_revenue_distribution(mode):
+    scen = price_scenarios()
+    neutral = cvar_dispatch(scen, BIG, commit_h=24, risk_aversion=0.0, alpha=0.9)
+    averse = cvar_dispatch(scen, BIG, commit_h=24, risk_aversion=0.9, alpha=0.9)
+
+    fig, ax, t = styled(mode, figsize=(7.4, 4.2))
+    bins = np.histogram_bin_edges(
+        np.concatenate([neutral.scenario_revenue, averse.scenario_revenue]), bins=14
+    )
+    ax.hist(
+        neutral.scenario_revenue,
+        bins=bins,
+        color=t["s2"],
+        alpha=0.55,
+        linewidth=0,
+        label="risk-neutral",
+    )
+    ax.hist(
+        averse.scenario_revenue,
+        bins=bins,
+        color=t["s1"],
+        alpha=0.55,
+        linewidth=0,
+        label="risk-averse (lambda = 0.9)",
+    )
+    for result, shade in ((neutral, t["s2"]), (averse, t["s1"])):
+        ax.axvline(result.cvar, color=shade, linewidth=1.8, linestyle="--")
+    ax.annotate(
+        f"CVaR90 moves {averse.cvar - neutral.cvar:+,.0f} USD",
+        xy=(0.5 * (neutral.cvar + averse.cvar), ax.get_ylim()[1] * 0.92),
+        ha="center",
+        color=t["ink2"],
+        fontsize=9,
+    )
+    ax.set_xlabel("revenue by scenario (USD)")
+    ax.set_ylabel("scenarios")
+    title(
+        ax,
+        f"The left tail lifts and the mean gives up "
+        f"{neutral.expected_revenue - averse.expected_revenue:,.0f} USD",
+        t,
+    )
+    legend(ax, t, loc="upper right")
+    save(fig, "revenue-distribution", mode)
+
+
+# ---------------------------------------------------------------------------
+# 8. What a co-located battery is actually for
+# ---------------------------------------------------------------------------
+def fig_colocated_day(mode):
+    prices, generation = solar_plant()
+    poi = 100.0
+    # A realistic degradation charge, not a cosmetic one: with the
+    # grid-charging ratio binding and throughput free, the LP relaxes the
+    # ratio by cycling energy pointlessly to grow its denominator, and the
+    # library warns about it. See `arb.colocated`.
+    result = colocated_dispatch(
+        prices, generation, BIG, poi_mw=poi, cycle_cost=CYCLE_COST, terminal_soc=0.5
+    )
+
+    # Pick the clearest day: the one with the most clipping.
+    spill = np.maximum(generation - poi, 0.0).reshape(-1, 24).sum(axis=1)
+    day = int(np.argmax(spill))
+    sl = slice(day * 24, (day + 1) * 24)
+    h = np.arange(24)
+
+    fig, axes, t = styled(mode, figsize=(7.6, 5.0), nrows=2, sharex=True, height_ratios=[2, 1])
+    ax, ax2 = axes
+    ax.fill_between(
+        h, 0, generation[sl], color=t["s3"], alpha=0.30, linewidth=0, label="generation available"
+    )
+    ax.plot(h, result.export_mw[sl], color=t["s1"], linewidth=2.0, label="exported at the POI")
+    ax.axhline(poi, color=t["s2"], linewidth=1.6, linestyle="--")
+    ax.annotate(
+        f"interconnection limit, {poi:.0f} MW",
+        xy=(0.5, poi),
+        xytext=(0, 5),
+        textcoords="offset points",
+        color=t["s2"],
+        fontsize=9,
+    )
+    clipped = float(np.maximum(generation[sl] - poi, 0.0).sum())
+    ax.set_ylabel("MW")
+    title(ax, f"Day {day}: {clipped:,.0f} MWh would have been clipped away", t)
+    legend(ax, t, loc="upper left", ncol=2)
+
+    ax2.bar(h, result.charge_from_gen_mw[sl], color=t["s3"], linewidth=0, label="charge from plant")
+    ax2.bar(
+        h,
+        result.charge_from_grid_mw[sl],
+        bottom=result.charge_from_gen_mw[sl],
+        color=t["ink2"],
+        linewidth=0,
+        label="charge from grid",
+    )
+    ax2.bar(h, -result.discharge_mw[sl], color=t["s2"], linewidth=0, label="discharge")
+    ax2.axhline(0, color=t["grid"], linewidth=1.0)
+    ax2.set_xlabel("hour")
+    ax2.set_ylabel("MW")
+    title(ax2, "The battery charges into the clipping and sells into the evening peak", t)
+    legend(ax2, t, loc="lower left", ncol=3)
+    save(fig, "colocated-day", mode)
+
+
+# ---------------------------------------------------------------------------
+# 9. Where the uplift comes from, and what the tax credit costs
+# ---------------------------------------------------------------------------
+def fig_colocated_uplift(mode):
+    prices, generation = solar_plant()
+    ratios = np.array([0.5, 0.6, 0.7, 0.85, 1.0, 1.3])
+    nameplate = float(generation.max())
+
+    free, itc, none, spill = [], [], [], []
+    for ratio in ratios:
+        poi = ratio * nameplate
+        base, spilled = generation_only_revenue(prices, generation, poi)
+        spill.append(spilled)
+        for cap, store in ((1.0, free), (0.25, itc), (0.0, none)):
+            r = colocated_dispatch(
+                prices,
+                generation,
+                BIG,
+                poi_mw=poi,
+                grid_charge_fraction=cap,
+                cycle_cost=CYCLE_COST,
+                terminal_soc=0.5,
+            )
+            store.append(100.0 * (r.revenue / base - 1.0))
+
+    fig, ax, t = styled(mode, figsize=(7.4, 4.4))
+    x = np.arange(len(ratios))
+    width = 0.26
+    for i, (series, shade, label) in enumerate(
+        (
+            (free, t["s1"], "grid charging unrestricted"),
+            (itc, t["s3"], "25% cap (investment tax credit)"),
+            (none, t["s2"], "no grid charging"),
+        )
+    ):
+        ax.bar(x + (i - 1) * width, series, width=width, color=shade, linewidth=0, label=label)
+
+    ax.set_xticks(x)
+    ax.set_xticklabels([f"{r:.0%}" for r in ratios], fontsize=9)
+    ax.set_xlabel("interconnection limit as a share of plant nameplate")
+    ax.set_ylabel("revenue uplift over the plant alone (%)")
+    cost = free[0] - none[0]
+    title(
+        ax,
+        f"Tighter interconnection, larger uplift; grid-charging rules cost up to {cost:.0f} points",
+        t,
+    )
+    legend(ax, t, loc="upper right")
+    save(fig, "colocated-uplift", mode)
+
+
+# ---------------------------------------------------------------------------
+# 10. What the industry benchmark promises, and what a battery takes
+# ---------------------------------------------------------------------------
+def fig_tb_spread(mode):
+    prices = prices_30d(days=120)
+    months = prices.reshape(-1, 24 * 30)
+
+    tb, adjusted, realized = [], [], []
+    for block in months:
+        tb.append(tb_spread(block, int(SPEC.duration_h)))
+        adjusted.append(tb_spread(block, int(SPEC.duration_h), round_trip=SPEC.round_trip))
+        oracle = perfect_foresight(block, SPEC, soc0=0.5, terminal_soc=0.5)
+        realized.append(oracle.revenue / oracle.discharge_mw.sum())
+
+    fig, ax, t = styled(mode, figsize=(7.4, 4.2))
+    x = np.arange(len(months))
+    width = 0.26
+    for i, (series, shade, label) in enumerate(
+        (
+            (tb, t["ink2"], f"TB{int(SPEC.duration_h)} benchmark"),
+            (adjusted, t["s3"], "efficiency-adjusted"),
+            (realized, t["s1"], "achieved by the LP, per MWh discharged"),
+        )
+    ):
+        ax.bar(x + (i - 1) * width, series, width=width, color=shade, linewidth=0, label=label)
+
+    gap = 100.0 * (1.0 - np.mean(realized) / np.mean(tb))
+    ax.set_xticks(x)
+    ax.set_xticklabels([f"month {i + 1}" for i in x], fontsize=9)
+    ax.set_ylabel("USD per MWh discharged")
+    title(
+        ax,
+        f"The benchmark overstates what a {SPEC.duration_h:.0f}-hour battery takes "
+        f"by {gap:.0f}% - with perfect foresight",
+        t,
+    )
+    legend(ax, t, loc="upper right")
+    save(fig, "tb-spread", mode)
+
+
 FIGURES = {
     "dispatch-schedule": fig_schedule,
     "forecast-value": fig_forecast_value,
     "degradation": fig_degradation,
     "energy-sufficiency": fig_energy_sufficiency,
     "vss": fig_vss,
+    "risk-frontier": fig_risk_frontier,
+    "revenue-distribution": fig_revenue_distribution,
+    "colocated-day": fig_colocated_day,
+    "colocated-uplift": fig_colocated_uplift,
+    "tb-spread": fig_tb_spread,
 }
 
 
