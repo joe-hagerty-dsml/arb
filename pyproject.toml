@@ -19,6 +19,12 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
 
+# The suite libraries are installed from git, which hatchling treats as a
+# direct reference and refuses by default. Without this the package cannot
+# be installed at all - not from GitHub, not from a local checkout.
+[tool.hatch.metadata]
+allow-direct-references = true
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/arb"]
 
