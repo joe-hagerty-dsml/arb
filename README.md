@@ -120,6 +120,56 @@ Uplift rises as the interconnection tightens, and the tax-credit constraint
 costs *more* where the spill is smaller — the credit is cheapest to keep
 exactly where the project is most over-built.
 
+## What a generation forecast is worth, and what it is not
+
+The question the co-located study leaves open is what a *better* generation
+forecast would be worth. Answering it on real data turned up three things,
+one of which is a null result that took a sweep to find.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/caiso-generation-value-dark.svg">
+  <img alt="Three panels. Left: day-ahead forecast minus metered output by hour of day for CAISO NP15, with solar rising to a 550 MW plateau between 6am and 5pm and wind flat near minus 25 MW all day. Middle: capture of the battery's uplift across twelve project configurations sorted by the climatology, with the CAISO day-ahead series consistently 10 to 30 points above two overlapping statistical series. Right: a strip plot of capture points gained over the climatology, with the reconciled points straddling zero and the CAISO points all between 13 and 29." src="docs/figures/caiso-generation-value-light.svg">
+</picture>
+
+**The forecast you can verify and the output you can meter are not the same
+quantity.** CAISO's day-ahead renewable forecast exceeds metered NP15 solar
+by 551 MW averaged over the middle of the day and by nothing at night. That
+shape is economic curtailment, not forecast error — the operator predicts an
+available resource and meters a dispatch decision. NP15 wind, whose bias is
+−22 MW and flat across the day, is the one series here that can be scored.
+Everything below uses it.
+
+**Total-revenue capture cannot tell two forecasts apart.** Selling the plant's
+output at the market price is most of the money and happens whether the
+battery is scheduled well or badly, so revenue capture sits between 96.4% and
+97.8% for every forecast tried. The battery's contribution is the uplift, and
+uplift capture spreads from 34% to 60% over the same three forecasts. The
+metric is load-bearing.
+
+**One configuration is not a result.** Reconciling an incoherent set of
+forecasts across a temporal hierarchy — hours, four-hour blocks, the day —
+gained 3.1 capture points at the first project configuration tried. Across
+twelve it gained a mean of −1.9, six of twelve positive, from −12.6 to +3.4,
+and the sign of that mean flipped when an unrelated modeling choice changed.
+Coherence costs about four points of CRPS here and buys nothing measurable in
+dispatch. That is the finding, and it is reported because the sweep is the
+only thing that separated it from the first number.
+
+| forecast | CRPS, MW | uplift capture | gained over climatology |
+|---|---|---|---|
+| rolling climatology | 14.62 | 34.7% | — |
+| reconciled, MinT shrink | 18.69 | 34.1% | −1.9 pts, 6 of 12 positive |
+| CAISO day-ahead | 6.03 | 60.3% | **+21.6 pts, 12 of 12 positive** |
+
+What the sweep *did* find is one-directional and large: a numerical weather
+prediction behind the forecast is worth 21.6 capture points over a statistical
+one, in every configuration tested. The exchange rate between forecast skill
+and dispatch dollars is real. It is simply not bought by reconciliation.
+
+151 days of CAISO NP15, January to June 2025, a 100 MW plant with the fleet's
+shape behind an 80 MW interconnection. Reproduce with
+`python -c "import docs.figures.make_figures as m; m.firm_figures()"`.
+
 ## Three limits the documentation states rather than hides
 
 **TB4 is not an achievable margin.** The industry benchmark overstates what a

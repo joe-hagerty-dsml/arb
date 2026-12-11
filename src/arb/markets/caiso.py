@@ -308,3 +308,82 @@ def load_ancillary(
         except ValueError:
             continue
     return out
+
+
+RENEWABLE_HUBS = ("NP15", "SP15", "ZP26")
+RENEWABLE_TYPES = ("Solar", "Wind")
+
+_RENEWABLE_RUNS = {
+    # market_run_id -> (value column, interval minutes)
+    "ACTUAL": ("MW", 60),
+    "DAM": ("MW", 60),
+    "RTPD": ("MW", 15),
+}
+
+
+def load_renewables(
+    start: datetime,
+    end: datetime,
+    *,
+    market: str = "ACTUAL",
+    hubs: tuple[str, ...] = RENEWABLE_HUBS,
+    types: tuple[str, ...] = RENEWABLE_TYPES,
+    cache: Cache | None = None,
+) -> dict[str, PriceSeries]:
+    """Renewable output by trading hub and resource type.
+
+    ``market`` selects which of CAISO's three published views to read:
+    ``ACTUAL`` is metered output after the fact, ``DAM`` is the day-ahead
+    forecast the market cleared against, and ``RTPD`` is the fifteen-minute
+    pre-dispatch forecast. Asking for ``ACTUAL`` and ``DAM`` over the same
+    span therefore yields a forecast and its own verification from one
+    source, which is the only reason a forecast study here can be scored
+    against CAISO's operational number rather than against a benchmark of
+    my own choosing.
+
+    The return is keyed ``"{hub}_{type}"`` - six series for the default
+    arguments. They are a hierarchy whether or not anything exploits it:
+    the three hubs sum to the CAISO total, and solar and wind sum within
+    each hub. ``firm`` is the library that cares about that.
+
+    These are megawatts, carried in :class:`PriceSeries` because what the
+    class actually models is a gapped interval series with a known cadence
+    and a declared unit, and that is what this is.
+    """
+    market = market.upper()
+    if market not in _RENEWABLE_RUNS:
+        raise ValueError(f"market must be one of {sorted(_RENEWABLE_RUNS)}, got {market!r}")
+    value_col, interval = _RENEWABLE_RUNS[market]
+
+    def params_for(a, b):
+        return {
+            "queryname": "SLD_REN_FCST",
+            "startdatetime": _stamp(a),
+            "enddatetime": _stamp(b),
+            "version": "1",
+            "market_run_id": market,
+        }
+
+    rows = _collect(
+        params_for,
+        start,
+        end,
+        cache=cache,
+        key_base={"iso": "caiso", "q": "SLD_REN_FCST", "market": market},
+    )
+    out: dict[str, PriceSeries] = {}
+    for hub in hubs:
+        for kind in types:
+            out[f"{hub}_{kind}"] = _series(
+                rows,
+                value_col=value_col,
+                interval_minutes=interval,
+                node=f"{hub} {kind}",
+                product="generation",
+                market=market,
+                units="MW",
+                where=lambda r, h=hub, k=kind: (
+                    r.get("TRADING_HUB") == h and r.get("RENEWABLE_TYPE") == k
+                ),
+            )
+    return out

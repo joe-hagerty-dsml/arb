@@ -22,7 +22,7 @@ will have learned nothing.
 **The physics is enforced, not learned.** The action is a desired power and
 the environment clips it to what the state of charge and the inverter
 allow, charging efficiency on both legs. Letting an agent discover the
-energy balance by being penalised for violating it trains a worse policy
+energy balance by being penalized for violating it trains a worse policy
 and reports revenue the asset could not deliver.
 
 **Evaluation is on held-out time.** Training on a period and reporting on
@@ -59,7 +59,7 @@ class DispatchEnv:
     """A battery in a price series, with the physics applied by the env.
 
     Reward is settlement revenue for the interval less a throughput charge,
-    which is the same objective the linear program optimises, so a
+    which is the same objective the linear program optimizes, so a
     difference in outcome is a difference in policy rather than in goal.
     """
 

@@ -22,7 +22,7 @@
 The three ERCOT details this module exists to get right:
 
 **Hour ending, not hour beginning.** ERCOT stamps an interval with the hour
-it ends. A price labelled ``HourEnding 0100`` covers midnight to one. Read
+it ends. A price labeled ``HourEnding 0100`` covers midnight to one. Read
 naively against a CAISO-shaped series it shifts every price an hour early,
 which systematically moves a battery's charging into the wrong hour.
 

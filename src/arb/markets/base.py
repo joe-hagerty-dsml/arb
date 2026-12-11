@@ -12,7 +12,7 @@ Two conventions that are load-bearing:
 **Timestamps are UTC and interval-beginning.** ISOs disagree about both.
 CAISO publishes interval start and end in GMT alongside an operating hour
 in Pacific prevailing time; ERCOT publishes local time with a separate
-daylight-saving flag. Normalising at the edge is the only place it can be
+daylight-saving flag. Normalizing at the edge is the only place it can be
 done once.
 
 **A gap is a gap.** Missing intervals are not forward-filled and not

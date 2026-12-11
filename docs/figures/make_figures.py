@@ -844,3 +844,256 @@ def _caiso_figures():
         "basis": sm,
         "congestion_risk": r,
     }
+
+
+# ---------------------------------------------------------------------------
+# v0.4, the generation half: what a wind forecast is worth at a co-located
+# battery, and which of the apparent answers survives a sweep.
+#
+# Network-backed and cached, like the three above, and excluded from the CI
+# diff gate for the same reasons.
+# ---------------------------------------------------------------------------
+def _firm_figures():
+    from datetime import datetime
+
+    from filt import crps_ensemble
+
+    from arb.markets import caiso
+    from arb.markets.base import Cache
+    from arb.suite import colocated_forecast_value, reconcile_rolling, temporal_hierarchy
+
+    cache = Cache()
+    A, B = datetime(2025, 1, 1), datetime(2025, 7, 1)
+    act = caiso.load_renewables(A, B, market="ACTUAL", cache=cache)
+    dam = caiso.load_renewables(A, B, market="DAM", cache=cache)
+    px = caiso.load_lmp("TH_NP15_GEN-APND", A, B, cache=cache)
+
+    def on(a, b):
+        common = np.intersect1d(a.timestamps, b.timestamps)
+        return common, a.values[np.searchsorted(a.timestamps, common)]
+
+    # Panel 1 wants the bias by hour of day for solar and for wind, which is
+    # the whole curtailment argument and needs no dispatch.
+    bias = {}
+    for key in ("NP15_Solar", "NP15_Wind"):
+        ts, a_vals = on(act[key], dam[key])
+        f_vals = dam[key].values[np.searchsorted(dam[key].timestamps, ts)]
+        hod = ((ts.astype("datetime64[s]").astype("int64") // 3600) - 8) % 24
+        bias[key] = np.array([np.mean(f_vals[hod == h] - a_vals[hod == h]) for h in range(24)])
+
+    # Everything else is NP15 wind, the one series here whose metered output
+    # is a verification target rather than a dispatch decision.
+    wind, price = act["NP15_Wind"], px
+    common = np.intersect1d(
+        np.intersect1d(wind.timestamps, price.timestamps), dam["NP15_Wind"].timestamps
+    )
+    g = np.clip(wind.values[np.searchsorted(wind.timestamps, common)], 0.0, None)
+    p = price.values[np.searchsorted(price.timestamps, common)]
+    fc = dam["NP15_Wind"].values[np.searchsorted(dam["NP15_Wind"].timestamps, common)]
+
+    hod = ((common.astype("datetime64[s]").astype("int64") // 3600) - 8) % 24
+    start = int(np.argmax(hod == 0))
+    n_days = (len(g) - start) // 24
+    sl = slice(start, start + n_days * 24)
+    ts = common[sl].reshape(n_days, 24)
+    G, P, FCq = (x[sl].reshape(n_days, 24) for x in (g, p, fc))
+    secs = ts.astype("datetime64[s]").astype("int64")
+    keep = np.all(np.diff(secs, axis=1) == 3600, axis=1)
+    G, P, FCq = G[keep], P[keep], FCq[keep]
+    n_days = len(G)
+
+    hier = temporal_hierarchy()
+    S = hier.summing_matrix()
+    n_agg = len(hier.names) - 24
+    OBS = (S @ G.T).T
+
+    # Base forecasts: a rolling climatological ensemble per series, with the
+    # window scaled to the aggregation level. A smooth daily total supports
+    # more memory than a single noisy hour, and that difference is exactly why
+    # independently fitted forecasts of a temporal hierarchy do not add up.
+    window = {0: 14, 1: 30, 2: 60}
+    draws, warmup = 40, 60
+    days = np.arange(warmup, n_days)
+    base = np.empty((len(days), draws, len(hier.names)))
+    for i, d in enumerate(days):
+        for j, nm in enumerate(hier.names):
+            hist = OBS[max(0, d - window[hier.level_of(nm)]) : d, j]
+            base[i, :, j] = hist[np.linspace(0, len(hist) - 1, draws).round().astype(int)]
+    rec = reconcile_rolling(hier, base, OBS[days])
+
+    truth = G[days]
+    # CAISO publishes a point forecast. Give it the same empirical spread the
+    # others carry, taken from its own prior errors, so CRPS compares like
+    # with like rather than penalizing it for being a single number.
+    caiso_e = np.empty((len(days), draws, 24))
+    for i in range(len(days)):
+        hist = (FCq[days[:i]] - truth[:i]).ravel() if i else np.zeros(draws)
+        if len(hist) < draws:
+            hist = np.zeros(draws)
+        q = np.quantile(hist, np.linspace(0.02, 0.98, draws))
+        caiso_e[i] = np.clip(FCq[days[i]][None, :] - q[:, None], 0.0, None)
+
+    scale = 100.0 / G.max()
+    cands = [
+        ("rolling climatology", base[..., n_agg:]),
+        ("reconciled", rec[..., n_agg:]),
+        ("CAISO day-ahead", caiso_e),
+    ]
+    y = truth.ravel() * scale
+    crps = {}
+    for nm, E in cands:
+        flat = np.concatenate([E[i] for i in range(len(days))], axis=1) * scale
+        crps[nm] = crps_ensemble(y, flat)
+
+    g_flat, p_flat = y, P[days].ravel()
+    CONFIGS = [
+        (60, 25, 100),
+        (70, 25, 100),
+        (80, 25, 100),
+        (90, 25, 100),
+        (100, 25, 100),
+        (80, 10, 40),
+        (80, 15, 60),
+        (80, 50, 200),
+        (80, 25, 50),
+        (80, 25, 150),
+        (70, 15, 60),
+        (90, 50, 200),
+    ]
+    sweep = {nm: [] for nm, _ in cands}
+    headline = {}
+    for poi, pw, en in CONFIGS:
+        sp = BatterySpec(power_mw=float(pw), energy_mwh=float(en))
+        for nm, E in cands:
+
+            def f(start, horizon, E=E):
+                return E[start // 24][:, :horizon] * scale
+
+            # Grid charging is off, for two reasons that happen to agree.
+            # The constraint is a *ratio*, and a ratio can be relaxed by
+            # inflating the denominator - the library warns when a solution
+            # does it, and a cycle cost shrinks the artifact without
+            # eliminating it, because the ratio rewards the behavior
+            # strictly rather than weakly. Forbidding grid charging removes
+            # the constraint instead of penalizing it, and is the normal
+            # structure for a wind project under a PPA. It also keeps this
+            # study about the generation forecast: a battery allowed to buy
+            # energy can hedge a forecast error with someone else's
+            # megawatt-hours, which is a different question.
+            v, _ = colocated_forecast_value(
+                nm,
+                p_flat,
+                g_flat,
+                f,
+                sp,
+                float(poi),
+                cycle_cost=CYCLE_COST,
+                grid_charge_fraction=0.0,
+                crps=crps[nm],
+            )
+            sweep[nm].append(v.uplift_capture)
+            if (poi, pw, en) == (80, 25, 100):
+                headline[nm] = v
+
+    d_rec = np.array(sweep["reconciled"]) - np.array(sweep["rolling climatology"])
+    d_caiso = np.array(sweep["CAISO day-ahead"]) - np.array(sweep["rolling climatology"])
+
+    for mode in ("light", "dark"):
+        fig, axes, t = styled(mode, figsize=(10.6, 3.5), ncols=3)
+        left, mid, right = axes
+
+        left.axhline(0, color=t["ink2"], linewidth=0.9)
+        left.plot(range(24), bias["NP15_Solar"], color=t["s2"], linewidth=2.0, label="solar")
+        left.plot(range(24), bias["NP15_Wind"], color=t["s1"], linewidth=2.0, label="wind")
+        left.fill_between(range(24), 0, bias["NP15_Solar"], color=t["s2"], alpha=0.18)
+        left.set_xlabel("hour of day, Pacific")
+        left.set_ylabel("day-ahead forecast minus metered (MW)")
+        left.set_xticks([0, 6, 12, 18, 23])
+        title(left, "What the metered number is not", t)
+        legend(left, t, loc="upper left")
+
+        order = np.argsort(sweep["rolling climatology"])
+        xs = np.arange(len(CONFIGS))
+        for nm, color, marker in (
+            ("rolling climatology", t["s1"], "o"),
+            ("reconciled", t["s3"], "s"),
+            ("CAISO day-ahead", t["s2"], "D"),
+        ):
+            mid.plot(
+                xs,
+                np.array(sweep[nm])[order] * 100,
+                marker,
+                color=color,
+                markersize=5.5,
+                label=nm,
+                linestyle="-",
+                linewidth=1.0,
+                alpha=0.9,
+            )
+        mid.set_xlabel("twelve project configurations")
+        mid.set_ylabel("capture of the battery's uplift (%)")
+        mid.set_xticks([])
+        title(mid, "One configuration is not a result", t)
+        legend(mid, t, loc="upper left")
+
+        right.axvline(0, color=t["ink2"], linewidth=0.9)
+        right.scatter(
+            d_rec * 100,
+            np.zeros(len(d_rec)) + 0.18,
+            s=46,
+            color=t["s3"],
+            edgecolor="none",
+            alpha=0.85,
+            label=f"reconciled, {(d_rec > 0).sum()} of 12 positive",
+        )
+        right.scatter(
+            d_caiso * 100,
+            np.zeros(len(d_caiso)) - 0.18,
+            s=46,
+            color=t["s2"],
+            edgecolor="none",
+            alpha=0.85,
+            label=f"CAISO day-ahead, {(d_caiso > 0).sum()} of 12 positive",
+        )
+        for yy, dv, color in ((0.18, d_rec, t["s3"]), (-0.18, d_caiso, t["s2"])):
+            right.plot([dv.mean() * 100] * 2, [yy - 0.1, yy + 0.1], color=color, linewidth=2.6)
+        right.set_ylim(-0.55, 0.55)
+        right.set_yticks([])
+        right.set_xlabel("capture points gained over the climatology")
+        title(
+            right,
+            f"means {d_rec.mean() * 100:+.1f} and {d_caiso.mean() * 100:+.1f} points",
+            t,
+        )
+        legend(right, t, loc="upper left")
+        save(fig, "caiso-generation-value", mode)
+
+    return {
+        "crps": crps,
+        "capture_at_80mw": {nm: headline[nm].uplift_capture for nm, _ in cands},
+        "revenue_capture_at_80mw": {nm: headline[nm].revenue_capture for nm, _ in cands},
+        "reconciled_delta": {
+            "mean": float(d_rec.mean()),
+            "sd": float(d_rec.std()),
+            "min": float(d_rec.min()),
+            "max": float(d_rec.max()),
+            "positive": int((d_rec > 0).sum()),
+            "n": len(d_rec),
+        },
+        "caiso_delta": {
+            "mean": float(d_caiso.mean()),
+            "sd": float(d_caiso.std()),
+            "min": float(d_caiso.min()),
+            "max": float(d_caiso.max()),
+            "positive": int((d_caiso > 0).sum()),
+            "n": len(d_caiso),
+        },
+        "solar_midday_bias": float(bias["NP15_Solar"][10:15].mean()),
+        "wind_bias": float(bias["NP15_Wind"].mean()),
+        "days": int(n_days),
+    }
+
+
+def firm_figures():
+    """Opt-in: the generation-forecast figure. Hits the network, cached."""
+    return _firm_figures()
