@@ -20,6 +20,7 @@ deliver, and what it is contractually allowed to do.
 from arb.ancillary import ERCOT_PRODUCTS, AncillaryPrices, AncillaryProduct
 from arb.backtest import run_backtest
 from arb.basis import Basis, basis_adjusted, congestion_risk, nodal_basis
+from arb.basis import Basis, basis_adjusted, congestion_risk, nodal_basis
 from arb.battery import BatterySpec
 from arb.colocated import colocated_dispatch, generation_only_revenue
 from arb.degradation import DegradationModel, rainflow_cycles
@@ -30,6 +31,7 @@ from arb.dispatch import (
     two_stage_physical,
     value_of_stochastic_solution,
 )
+from arb.markets.base import Cache, PriceSeries
 from arb.metrics import (
     RevenueStack,
     annualize,
@@ -50,6 +52,12 @@ from arb.risk import cvar_dispatch, risk_frontier
 
 __version__ = "0.4.0.dev0"
 __all__ = [
+    "PriceSeries",
+    "Cache",
+    "Basis",
+    "nodal_basis",
+    "congestion_risk",
+    "basis_adjusted",
     "PriceSeries",
     "Cache",
     "Basis",

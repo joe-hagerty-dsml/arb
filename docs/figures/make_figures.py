@@ -691,5 +691,156 @@ def main():
     print(f"{len(FIGURES)} figures written to {OUT}")
 
 
+def caiso_figures():
+    """Opt-in: the network-backed figures. Not part of the default run."""
+    return _caiso_figures()
+
+
 if __name__ == "__main__":
     main()
+
+
+# ---------------------------------------------------------------------------
+# v0.4: real CAISO results.
+#
+# These three hit the network. OASIS is cached by arb.markets.base.Cache, so
+# the first run of a year is slow and every rerun is free, but a clean
+# checkout regenerating figures will spend a few minutes here. They are
+# excluded from the CI diff gate for that reason and because a later
+# settlement revision can legitimately move a cent.
+# ---------------------------------------------------------------------------
+def _caiso_figures():
+    from datetime import UTC, datetime
+
+    from arb.basis import congestion_risk, nodal_basis
+    from arb.battery import BatterySpec
+    from arb.market_studies import forecast_sensitivity, monthly_capture
+    from arb.markets import caiso
+
+    SPEC = BatterySpec(power_mw=25, energy_mwh=100)
+    START, END = datetime(2025, 1, 1, tzinfo=UTC), datetime(2026, 1, 1, tzinfo=UTC)
+
+    NP15 = caiso.load_lmp("TH_NP15_GEN-APND", START, END)
+    SLAP = caiso.load_lmp("SLAP_PGEB-APND", START, END)
+    NPC = caiso.load_lmp_components("TH_NP15_GEN-APND", START, END)
+    SLC = caiso.load_lmp_components("SLAP_PGEB-APND", START, END)
+    MC = monthly_capture(NP15, SPEC, cycle_cost=8.0, forecast_sigma=12.0, n_scenarios=16)
+
+    def fig_monthly(mode):
+        fig, axes, t = styled(mode, figsize=(7.9, 4.3), ncols=2)
+        left, right = axes
+        x = np.arange(len(MC.months))
+        labels = [m[5:] for m in MC.months]
+        left.bar(
+            x - 0.2,
+            100 * MC.capture,
+            width=0.38,
+            color=t["s1"],
+            linewidth=0,
+            label="perfect forecast",
+        )
+        left.bar(
+            x + 0.2,
+            100 * MC.forecast_capture,
+            width=0.38,
+            color=t["s2"],
+            linewidth=0,
+            label=f"forecast σ = ${MC.sigma:.0f}/MWh",
+        )
+        left.set_xticks(x)
+        left.set_xticklabels(labels, fontsize=8)
+        left.set_ylabel("capture rate (%)")
+        left.set_ylim(0, 112)
+        title(left, "CAISO NP15, 2025, by month", t)
+        legend(left, t, loc="lower left")
+
+        right.scatter(
+            MC.spread,
+            100 * MC.forecast_capture,
+            s=46,
+            color=t["s2"],
+            edgecolors=t["surface"],
+            linewidths=0.7,
+            zorder=4,
+        )
+        for sp, cap, lab in zip(MC.spread, 100 * MC.forecast_capture, labels, strict=True):
+            right.annotate(
+                lab,
+                xy=(sp, cap),
+                xytext=(5, -3),
+                textcoords="offset points",
+                color=t["ink2"],
+                fontsize=8,
+            )
+        fit = np.polyfit(MC.spread, 100 * MC.forecast_capture, 1)
+        xs = np.linspace(MC.spread.min(), MC.spread.max(), 50)
+        right.plot(xs, np.polyval(fit, xs), color=t["ink2"], linewidth=1.4, linestyle="--")
+        right.set_xlabel("TB4 spread ($/MWh)")
+        right.set_ylabel("capture rate (%)")
+        title(right, "Capture tracks the spread, not the month", t)
+        save(fig, "caiso-monthly-capture", mode)
+
+    def fig_sensitivity(mode):
+        fs = forecast_sensitivity(NP15.values[: 24 * 120], SPEC, cycle_cost=8.0, n_scenarios=16)
+        fig, ax, t = styled(mode, figsize=(7.4, 4.2))
+        ax.plot(fs.crps, 100 * fs.capture, color=t["s1"], linewidth=2.4, marker="o", markersize=6)
+        for c, cap, sg in zip(fs.crps, 100 * fs.capture, fs.sigma, strict=True):
+            ax.annotate(
+                f"σ={sg:.0f}",
+                xy=(c, cap),
+                xytext=(6, 5),
+                textcoords="offset points",
+                color=t["ink2"],
+                fontsize=8,
+            )
+        ax.set_xlabel("forecast CRPS ($/MWh)")
+        ax.set_ylabel("capture rate (%)")
+        slope = fs.slope_per_percent()
+        title(ax, f"{slope:.2f} capture points per 1% of forecast error removed", t)
+        save(fig, "caiso-forecast-sensitivity", mode)
+        return fs
+
+    def fig_basis(mode):
+        b = nodal_basis(SLAP, NP15, components=SLC, hub_components=NPC)
+        r = congestion_risk(b)
+        fig, axes, t = styled(mode, figsize=(7.9, 4.2), ncols=2)
+        left, right = axes
+        hourly = b.by_hour()
+        left.bar(np.arange(24), hourly, color=t["s1"], linewidth=0)
+        left.axhline(0, color=t["ink"], linewidth=1.0)
+        left.set_xlabel("hour of day (UTC)")
+        left.set_ylabel("mean basis ($/MWh)")
+        title(left, "PG&E Bay sub-LAP against NP15", t)
+
+        finite = b.finite
+        right.hist(finite, bins=70, color=t["s1"], linewidth=0)
+        right.axvline(
+            r["var"], color=t["s2"], linewidth=1.8, linestyle="--", label=f"5% VaR {r['var']:.2f}"
+        )
+        right.axvline(
+            r["cvar"], color=t["ink2"], linewidth=1.8, linestyle=":", label=f"CVaR {r['cvar']:.2f}"
+        )
+        right.set_xlabel("basis ($/MWh)")
+        right.set_ylabel("hours")
+        sm = b.summary()
+        title(
+            right,
+            f"congestion {sm['mean_congestion_basis']:.2f} + "
+            f"loss {sm['mean_loss_basis']:.2f} = {sm['mean']:.2f}",
+            t,
+        )
+        legend(right, t, loc="upper right")
+        save(fig, "caiso-nodal-basis", mode)
+        return sm, r
+
+    for mode in ("light", "dark"):
+        fig_monthly(mode)
+        fs = fig_sensitivity(mode)
+        sm, r = fig_basis(mode)
+    return {
+        "capture_perfect": float(MC.achieved.sum() / MC.bound.sum()),
+        "capture_forecast": float(MC.forecast.sum() / MC.bound.sum()),
+        "points_per_percent": fs.slope_per_percent(),
+        "basis": sm,
+        "congestion_risk": r,
+    }

@@ -17,6 +17,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The RL baseline. stable-baselines3 pulls torch, which is a large
+# install for one comparison chart, so it stays an extra.
+rl = ["stable-baselines3>=2.3", "gymnasium>=0.29"]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
 
 # The suite libraries are installed from git, which hatchling treats as a
