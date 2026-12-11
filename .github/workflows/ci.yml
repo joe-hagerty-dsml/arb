@@ -39,6 +39,13 @@ jobs:
       - name: Notebooks execute top to bottom
         run: |
           pip install nbclient ipykernel
+          # Without --inplace, jupyter execute runs the notebook and
+          # discards the outputs, which is what is wanted here: the committed
+          # notebooks stay output-free and the job fails if any cell raises.
+          # --inplace is a flag, not a key=value option: "--inplace=false" is
+          # an argparse error, so this step could never run at all.
           for nb in examples/notebooks/*.ipynb; do
-            jupyter execute --inplace=false "$nb"
+            echo "::group::$nb"
+            jupyter execute "$nb"
+            echo "::endgroup::"
           done
